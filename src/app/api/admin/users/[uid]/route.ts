@@ -5,6 +5,11 @@ import {
   getFirebaseAdminAuth,
   getFirebaseAdminFirestore,
 } from "@/lib/firebase/admin";
+import {
+  fetchFirestoreCollectionRest,
+  fetchFirestoreDocRest,
+} from "@/lib/firebase/firestore-rest";
+import { loadPilotRegistry } from "@/lib/firebase/pilot-registry";
 
 export const runtime = "nodejs";
 
@@ -14,7 +19,7 @@ export async function GET(
 ) {
   try {
     // 1. Enforce strict server-side RBAC
-    await verifyAdminRequest(req);
+    const adminAuth = await verifyAdminRequest(req);
 
     const { uid } = await context.params;
     const cleanUid = (uid || "").trim();
@@ -27,7 +32,6 @@ export async function GET(
       const auth = getFirebaseAdminAuth();
       const firestore = getFirebaseAdminFirestore();
 
-      // Fetch user from Firebase Authentication
       let authUser: any = null;
       try {
         const u = await auth.getUser(cleanUid);
@@ -48,12 +52,10 @@ export async function GET(
         }
       }
 
-      // Fetch user document from Firestore
       const userRef = firestore.collection("users").doc(cleanUid);
       const userDocSnap = await userRef.get().catch(() => null);
       const profileDocSnap = await userRef.collection("profile").doc("main").get().catch(() => null);
 
-      // Fetch subcollections concurrently
       const [
         configsSnap,
         legacyConfigsSnap,
@@ -119,7 +121,111 @@ export async function GET(
       });
     }
 
-    // Local / development mock details
+    // Live Firebase client session inspecting own dossier via Firestore REST
+    if (adminAuth.verifiedVia === "firebase-rest" && cleanUid === adminAuth.uid) {
+      const [userDoc, aircraftConfigs, droneConfigs, sessions, flightHistory] = await Promise.all([
+        fetchFirestoreDocRest(`users/${cleanUid}`, adminAuth.bearerToken),
+        fetchFirestoreCollectionRest(`users/${cleanUid}/aircraftConfigurations`, adminAuth.bearerToken),
+        fetchFirestoreCollectionRest(`users/${cleanUid}/droneConfigurations`, adminAuth.bearerToken),
+        fetchFirestoreCollectionRest(`users/${cleanUid}/sessions`, adminAuth.bearerToken),
+        fetchFirestoreCollectionRest(`users/${cleanUid}/flightHistory`, adminAuth.bearerToken),
+      ]);
+
+      const mergedConfigsMap = new Map<string, any>();
+      aircraftConfigs.forEach((doc) => mergedConfigsMap.set(doc.id, doc));
+      droneConfigs.forEach((doc) => mergedConfigsMap.set(doc.id, doc));
+
+      const meta = adminAuth.firebaseUser;
+      return NextResponse.json({
+        uid: cleanUid,
+        authUser: {
+          uid: cleanUid,
+          email: adminAuth.email,
+          displayName: adminAuth.name || userDoc?.name || adminAuth.email.split("@")[0],
+          photoURL: meta?.photoURL || null,
+          disabled: meta?.disabled ?? false,
+          emailVerified: meta?.emailVerified ?? false,
+          creationTime: meta?.creationTime || new Date().toISOString(),
+          lastSignInTime: meta?.lastSignInTime || null,
+          providerIds: meta?.providerIds || ["password"],
+        },
+        profile: {
+          uid: cleanUid,
+          name: adminAuth.name || userDoc?.name || adminAuth.email.split("@")[0],
+          email: adminAuth.email,
+          lastSelectedDrone: userDoc?.lastSelectedDrone || "quadcopter",
+          ...(userDoc || {}),
+        },
+        droneConfigurations: Array.from(mergedConfigsMap.values()),
+        analyticsSummary: {
+          totalSimulations: sessions.length || flightHistory.length,
+        },
+        simulationHistory: flightHistory,
+        flightSessions: sessions,
+        activityLogs: [],
+        loginHistory: meta?.lastSignInTime
+          ? [
+              {
+                id: "latest_signin",
+                loginMethod: meta.providerIds?.[0] || "firebase",
+                loginTimestamp: new Date(meta.lastSignInTime).getTime(),
+                emailNotificationStatus: meta.emailVerified ? "VERIFIED" : "PENDING",
+              },
+            ]
+          : [],
+        dashboardPreferences: {
+          lastSelectedDrone: userDoc?.lastSelectedDrone || "quadcopter",
+        },
+      });
+    }
+
+    // Return stored pilot registry dossier if another live pilot was indexed on this server
+    const regEntry = loadPilotRegistry()[cleanUid];
+    if (regEntry) {
+      return NextResponse.json({
+        uid: cleanUid,
+        authUser: {
+          uid: regEntry.uid,
+          email: regEntry.email,
+          displayName: regEntry.displayName,
+          photoURL: regEntry.photoURL,
+          disabled: regEntry.disabled,
+          emailVerified: regEntry.emailVerified,
+          creationTime: regEntry.creationTime,
+          lastSignInTime: regEntry.lastSignInTime,
+          providerIds: regEntry.providerIds,
+        },
+        profile: {
+          uid: regEntry.uid,
+          name: regEntry.displayName,
+          email: regEntry.email,
+          lastSelectedDrone: regEntry.lastSelectedDrone || "quadcopter",
+          createdAt: regEntry.creationTime,
+        },
+        droneConfigurations: [],
+        analyticsSummary: {
+          totalSimulations: regEntry.totalSimulations || 0,
+        },
+        simulationHistory: [],
+        flightSessions: [],
+        activityLogs: [],
+        loginHistory: regEntry.lastSignInTime
+          ? [
+              {
+                id: "latest_signin",
+                loginMethod: regEntry.providerIds?.[0] || "firebase",
+                loginTimestamp: new Date(regEntry.lastSignInTime).getTime(),
+                emailNotificationStatus: regEntry.emailVerified ? "VERIFIED" : "PENDING",
+              },
+            ]
+          : [],
+        dashboardPreferences: {
+          lastSelectedDrone: regEntry.lastSelectedDrone || "quadcopter",
+        },
+      });
+    }
+
+    // Local / mock development fallback details (used by mock mode & unit tests)
     const mockCreated = new Date(Date.now() - 7 * 86400000).toISOString();
     return NextResponse.json({
       uid: cleanUid,
@@ -237,4 +343,3 @@ export async function GET(
     );
   }
 }
-

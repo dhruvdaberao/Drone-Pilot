@@ -1,7 +1,9 @@
 // ==========================================================
 // DRONE PILOT — REAL-TIME GLOBAL MULTIPLAYER CLIENT
-// Supports state synchronization across different computers/devices via Firebase Firestore,
-// local BroadcastChannel fallback for multi-tab testing, dead-reckoning, and helipad deconfliction.
+// Supports state synchronization across different computers/devices via:
+// 1. Local BroadcastChannel (same browser tabs, ~25Hz)
+// 2. Next.js LAN Airspace Relay (/api/multiplayer/airspace/[room], ~4Hz cross-device)
+// 3. Firebase Firestore (cloud cross-device when authenticated)
 // ==========================================================
 
 import { RemotePlayerState, MultiplayerPacket, ConnectionStatus, sanitizeRemotePlayerState } from "./multiplayer-types";
@@ -26,6 +28,7 @@ export class MultiplayerClient {
   public helipadId = "training-alpha";
   public status: ConnectionStatus = "LOCAL";
   public airframeType = "quadcopter";
+  public droneName = "AeroTrainer X4";
   public roomCode: string | null = null;
 
   private channel: BroadcastChannel | null = null;
@@ -37,7 +40,10 @@ export class MultiplayerClient {
   private broadcastTimer = 0;
   private broadcastInterval = 0.04; // 25Hz local broadcast
   private cloudSyncTimer = 0;
-  private cloudSyncInterval = 0.35; // ~2.8Hz cloud broadcast (optimal latency without quota exhaustion)
+  private cloudSyncInterval = 0.35; // ~2.8Hz cloud broadcast
+  private lanSyncTimer = 0;
+  private lanSyncInterval = 0.25; // 4Hz LAN relay sync
+  private lanSyncInFlight = false;
   private unloadListener: (() => void) | null = null;
   private localSequence = 0;
 
@@ -97,9 +103,12 @@ export class MultiplayerClient {
     }
   }
 
-  public setAirframeType(type: string): void {
+  public setAirframeType(type: string, droneName?: string): void {
     if (type) {
       this.airframeType = type;
+    }
+    if (droneName) {
+      this.droneName = droneName;
     }
   }
 
@@ -133,7 +142,7 @@ export class MultiplayerClient {
       }
     }
 
-    // 2. Global Cloud Airspace via Firebase Firestore (Multi-device/multi-computer)
+    // 2. Global Cloud Airspace via Firebase Firestore
     if (db && isFirebaseConfigured()) {
       try {
         const airspaceCol = this.getAirspaceCollectionRef();
@@ -175,8 +184,8 @@ export class MultiplayerClient {
               this.setStatus("CONNECTED");
             },
             (err) => {
-              console.warn("Firestore airspace subscription warning (falling back to local channel):", err);
-              this.setStatus("LOCAL");
+              console.warn("Firestore airspace subscription fallback:", err);
+              this.setStatus(this.roomCode ? "CONNECTED" : "LOCAL");
             }
           );
           this.isConnected = true;
@@ -187,6 +196,12 @@ export class MultiplayerClient {
       }
     }
 
+    // Ensure LAN relay is enabled for room sessions
+    if (this.roomCode) {
+      this.isConnected = true;
+      this.setStatus("CONNECTED");
+    }
+
     // 3. Auto-cleanup on window unload
     if (typeof window !== "undefined") {
       this.unloadListener = () => {
@@ -195,7 +210,6 @@ export class MultiplayerClient {
       window.addEventListener("beforeunload", this.unloadListener);
     }
   }
-
 
   public sendTelemetry(telemetry: TelemetryState, dt = 0.016, droneQuantity = 1) {
     this.updateLocalState(telemetry, this.airframeType, this.regionId, this.helipadId, dt, droneQuantity);
@@ -208,14 +222,22 @@ export class MultiplayerClient {
       this.channel = null;
     }
 
-    // Remove document from Firestore
+    if (typeof window !== "undefined" && this.roomCode && this.localPlayerId) {
+      try {
+        fetch(
+          `/api/multiplayer/airspace/${encodeURIComponent(this.roomCode)}?playerId=${encodeURIComponent(
+            this.localPlayerId
+          )}`,
+          { method: "DELETE", keepalive: true }
+        ).catch(() => {});
+      } catch {}
+    }
+
     if (db && isFirebaseConfigured() && this.localPlayerId) {
       try {
         const docRef = this.getAirspaceDocRef();
         if (docRef) deleteDoc(docRef).catch(() => {});
-      } catch {
-        // Ignore during tear down
-      }
+      } catch {}
     }
 
     if (this.firestoreUnsubscribe) {
@@ -232,6 +254,51 @@ export class MultiplayerClient {
     this.setStatus("OFFLINE");
     this.remotePlayers.clear();
     this.notifyUpdate();
+  }
+
+  private async syncWithLanRelay(state: RemotePlayerState): Promise<void> {
+    if (typeof window === "undefined" || !this.roomCode || this.lanSyncInFlight) return;
+    this.lanSyncInFlight = true;
+    try {
+      const res = await fetch(`/api/multiplayer/airspace/${encodeURIComponent(this.roomCode)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(state),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const players: any[] = Array.isArray(data?.players) ? data.players : [];
+      let changed = false;
+      const activeIds = new Set<string>();
+
+      for (const raw of players) {
+        const sanitized = sanitizeRemotePlayerState(raw);
+        if (!sanitized || sanitized.playerId === this.localPlayerId) continue;
+        activeIds.add(sanitized.playerId);
+        const existing = this.remotePlayers.get(sanitized.playerId);
+        if (!existing || sanitized.lastUpdate >= existing.lastUpdate) {
+          this.remotePlayers.set(sanitized.playerId, sanitized);
+          changed = true;
+        }
+      }
+
+      // Immediately remove pilots who left or went offline
+      for (const id of Array.from(this.remotePlayers.keys())) {
+        if (!activeIds.has(id)) {
+          this.remotePlayers.delete(id);
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        this.notifyUpdate();
+      }
+      this.setStatus("CONNECTED");
+    } catch {
+      // Ignore transient network errors
+    } finally {
+      this.lanSyncInFlight = false;
+    }
   }
 
   public updateLocalState(
@@ -252,6 +319,7 @@ export class MultiplayerClient {
       ...(ownerUid ? { ownerUid } : {}),
       callsign: this.callsign,
       droneId,
+      droneName: this.droneName,
       droneQuantity,
       droneType: this.airframeType,
       airframeType: this.airframeType,
@@ -274,7 +342,16 @@ export class MultiplayerClient {
       this.sendPacket("STATE", state);
     }
 
-    // 2. Cloud Firestore broadcast (~2.8Hz)
+    // 2. LAN Room Relay (~4Hz for guaranteed cross-PC sync on local Wi-Fi)
+    if (this.roomCode) {
+      this.lanSyncTimer += dt;
+      if (this.lanSyncTimer >= this.lanSyncInterval) {
+        this.lanSyncTimer = 0;
+        this.syncWithLanRelay(state);
+      }
+    }
+
+    // 3. Cloud Firestore broadcast (~2.8Hz)
     this.cloudSyncTimer += dt;
     if (this.cloudSyncTimer >= this.cloudSyncInterval) {
       this.cloudSyncTimer = 0;
@@ -282,17 +359,15 @@ export class MultiplayerClient {
         try {
           const docRef = this.getAirspaceDocRef();
           if (docRef) setDoc(docRef, state, { merge: true }).catch(() => {});
-        } catch {
-          // Ignore transient network errors
-        }
+        } catch {}
       }
     }
 
-    // 3. Prune stale remote drones (> 6.5s)
+    // 4. Prune stale remote drones (> 4.5s)
     const now = Date.now();
     let changed = false;
     for (const [id, player] of this.remotePlayers.entries()) {
-      if (now - player.lastUpdate > 6500) {
+      if (now - player.lastUpdate > 4500) {
         this.remotePlayers.delete(id);
         changed = true;
       }
@@ -312,9 +387,7 @@ export class MultiplayerClient {
     };
     try {
       this.channel.postMessage(packet);
-    } catch {
-      // Ignore
-    }
+    } catch {}
   }
 
   private handlePacket(packet: MultiplayerPacket) {
@@ -333,10 +406,9 @@ export class MultiplayerClient {
       this.remotePlayers.delete(packet.playerId);
       this.notifyUpdate();
     } else if (packet.type === "JOIN") {
-      this.broadcastTimer = 999; // instant reply
+      this.broadcastTimer = 999;
     }
   }
-
 
   private notifyUpdate() {
     if (this.onPlayersUpdated) {

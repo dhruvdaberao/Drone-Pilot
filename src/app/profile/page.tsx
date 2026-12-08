@@ -1,10 +1,10 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ProtectedRoute } from "@/components/auth/route-guard";
 import { DashboardHeader } from "@/components/dashboard/dashboard-header";
+import { Button } from "@/components/ui/button";
 import { useAuth } from "@/context/auth-context";
 import { DRONES, getDroneById } from "@/lib/drones";
 import {
@@ -17,23 +17,43 @@ import { DIGITAL_TWIN_PRESETS } from "@/lib/digital-twin/digital-twin-presets";
 import { DroneDigitalTwinConfiguration, DroneCategory } from "@/types/drone-digital-twin";
 import {
   User,
-  Mail,
-  ShieldCheck,
   Settings2,
   Play,
   CheckCircle2,
   AlertCircle,
-  RotateCcw,
   KeyRound,
-  ExternalLink,
-  Cpu,
-  Battery,
-  Weight,
-  Layers,
-  Sparkles,
+  ArrowUpRight,
   Info,
-  Radio,
 } from "lucide-react";
+
+const FLEET_PLATFORMS: Array<{
+  category: DroneCategory;
+  description: string;
+  droneModelId: string;
+  badge: string;
+}> = [
+  {
+    category: "quadcopter",
+    description:
+      "Agile 4-rotor tactical aircraft designed for high-precision inspection and flight dynamics training.",
+    droneModelId: "aero-trainer-x4",
+    badge: "Class 4A Multirotor",
+  },
+  {
+    category: "hexacopter",
+    description:
+      "Radial 6-motor payload layout featuring motor-out redundancy and high-stability aerial surveying.",
+    droneModelId: "skymapper-6b",
+    badge: "Class 6B Survey",
+  },
+  {
+    category: "octacopter",
+    description:
+      "Industrial 8-rotor heavy lifter with high torque authority for logistics and rescue payloads.",
+    droneModelId: "titan-octo-8c",
+    badge: "Class 8C Heavy Lift",
+  },
+];
 
 export default function ProfilePage() {
   const router = useRouter();
@@ -47,52 +67,48 @@ export default function ProfilePage() {
     sendVerificationEmail,
   } = useAuth();
 
-  // Form states
   const [displayName, setDisplayName] = useState(user?.displayName || "");
   const [email, setEmail] = useState(user?.email || "");
   const [isUpdatingProfile, setIsUpdatingProfile] = useState(false);
   const [isUpdatingEmail, setIsUpdatingEmail] = useState(false);
   const [isSendingReset, setIsSendingReset] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null);
+  const [isSendingVerify, setIsSendingVerify] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    type: "success" | "error" | "info";
+    message: string;
+  } | null>(null);
 
-  // Drones & Digital Twin State
   const [savedConfigs, setSavedConfigs] = useState<DroneDigitalTwinConfiguration[]>([]);
   const [activeCategory, setActiveCategory] = useState<DroneCategory>("quadcopter");
 
   useEffect(() => {
-    if (user) {
-      setDisplayName(user.displayName || user.email?.split("@")[0] || "");
-      setEmail(user.email || "");
+    if (!user) return;
+    setDisplayName(user.displayName || user.email?.split("@")[0] || "");
+    setEmail(user.email || "");
 
-      // Load user configurations
-      listUserConfigurations(user.uid).then((configs) => {
-        setSavedConfigs(configs);
-      });
+    listUserConfigurations(user.uid).then(setSavedConfigs);
 
-      // Load currently active digital twin
-      try {
-        const active = getActiveDigitalTwin(user.uid);
-        if (active?.identity?.category) {
-          setActiveCategory(active.identity.category);
-        }
-      } catch {
-        setActiveCategory("quadcopter");
+    try {
+      const active = getActiveDigitalTwin(user.uid);
+      if (active?.identity?.category) {
+        setActiveCategory(active.identity.category);
       }
+    } catch {
+      setActiveCategory("quadcopter");
     }
   }, [user]);
 
-  // Handle Callsign / Name Update
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!displayName.trim()) {
-      setFeedback({ type: "error", message: "Call sign / name cannot be blank." });
+      setFeedback({ type: "error", message: "Call sign cannot be blank." });
       return;
     }
     setIsUpdatingProfile(true);
     setFeedback(null);
     try {
       await updateProfile(displayName.trim());
-      setFeedback({ type: "success", message: "Pilot call sign updated successfully!" });
+      setFeedback({ type: "success", message: "Pilot call sign updated." });
     } catch (err: any) {
       setFeedback({ type: "error", message: err.message || "Failed to update call sign." });
     } finally {
@@ -100,15 +116,14 @@ export default function ProfilePage() {
     }
   };
 
-  // Handle Email Update
   const handleSaveEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !email.includes("@")) {
-      setFeedback({ type: "error", message: "Please provide a valid email address." });
+      setFeedback({ type: "error", message: "Please enter a valid email address." });
       return;
     }
     if (email.trim().toLowerCase() === user?.email?.toLowerCase()) {
-      setFeedback({ type: "info", message: "Email is identical to your current address." });
+      setFeedback({ type: "info", message: "Email matches your current account address." });
       return;
     }
 
@@ -127,7 +142,6 @@ export default function ProfilePage() {
     }
   };
 
-  // Handle Password Reset
   const handleResetPassword = async () => {
     if (!user?.email) return;
     setIsSendingReset(true);
@@ -136,20 +150,37 @@ export default function ProfilePage() {
       await resetPassword(user.email);
       setFeedback({
         type: "success",
-        message: `Password reset instructions sent to ${user.email}. Check your inbox!`,
+        message: `Password reset instructions sent to ${user.email}.`,
       });
     } catch (err: any) {
-      setFeedback({ type: "error", message: err.message || "Failed to dispatch reset link." });
+      setFeedback({ type: "error", message: err.message || "Failed to send reset email." });
     } finally {
       setIsSendingReset(false);
     }
   };
 
-  // Set Active Drone
+  const handleSendVerification = async () => {
+    setIsSendingVerify(true);
+    setFeedback(null);
+    try {
+      await sendVerificationEmail();
+      setFeedback({
+        type: "info",
+        message: `Verification link sent to ${user?.email}.`,
+      });
+    } catch (err: any) {
+      setFeedback({ type: "error", message: err.message || "Failed to send verification link." });
+    } finally {
+      setIsSendingVerify(false);
+    }
+  };
+
   const handleSetActiveDrone = async (category: DroneCategory) => {
     setActiveCategory(category);
     const existing = savedConfigs.find((c) => c.identity.category === category);
-    const preset = DIGITAL_TWIN_PRESETS.find((p) => p.identity.category === category) || DIGITAL_TWIN_PRESETS[0];
+    const preset =
+      DIGITAL_TWIN_PRESETS.find((p) => p.identity.category === category) ||
+      DIGITAL_TWIN_PRESETS[0];
     const targetConfig = existing || preset;
 
     setActiveDigitalTwin(user?.uid || null, targetConfig);
@@ -157,362 +188,332 @@ export default function ProfilePage() {
 
     setFeedback({
       type: "success",
-      message: `Active aircraft set to ${targetConfig.identity.name} (${category.toUpperCase()}).`,
+      message: `Active aircraft switched to ${targetConfig.identity.name}.`,
     });
   };
 
-  // Platforms to showcase
-  const droneCategories: Array<{
-    category: DroneCategory;
-    title: string;
-    description: string;
-    droneModelId: string;
-    badge: string;
-  }> = [
-    {
-      category: "quadcopter",
-      title: "Quadcopter X4 Platform",
-      description: "Agile 4-rotor tactical aircraft designed for high-precision inspection and basic flight dynamics instruction.",
-      droneModelId: "aero-trainer-x4",
-      badge: "Class 4A Multirotor",
-    },
-    {
-      category: "hexacopter",
-      title: "Hexacopter 6B Platform",
-      description: "Radial 6-motor heavy payload layout featuring motor-out redundancy and high-stability aerial surveying.",
-      droneModelId: "skymapper-6b",
-      badge: "Class 6B Survey",
-    },
-    {
-      category: "octacopter",
-      title: "Octacopter 8C Platform",
-      description: "Industrial 8-rotor heavy lifter with massive torque authority for logistics and search-and-rescue payloads.",
-      droneModelId: "titan-octo-8c",
-      badge: "Class 8C Heavy Lift",
-    },
-  ];
-
   return (
     <ProtectedRoute>
-      <div className="relative min-h-dvh w-full max-w-full flex flex-col justify-between bg-[#08090a] text-white overflow-x-hidden font-sans safe-area-pb">
-        {/* Ambient aerospace glow */}
-        <div
-          className="fixed inset-0 z-0 pointer-events-none opacity-40"
-          style={{
-            background: "radial-gradient(circle at 50% 20%, rgba(255,85,0,0.05) 0%, transparent 70%)",
-          }}
-        />
-
-        {/* Global Navigation Header */}
+      <div className="relative min-h-dvh w-full max-w-full flex flex-col bg-[#08090a] text-white overflow-x-hidden font-sans safe-area-pb">
         <DashboardHeader />
 
-        {/* Main Workstation Container */}
-        <main className="relative z-10 flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-24 pb-16 space-y-8">
-          
-          {/* Header Banner */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-white/10">
+        <main className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-24 pb-16 space-y-8">
+          {/* Page Header */}
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-white/[0.08]">
             <div>
-              <div className="flex items-center gap-2 mb-1">
-                <span className="px-2 py-0.5 rounded-full bg-[#FF5500]/15 border border-[#FF5500]/30 text-[#FF5500] font-mono text-xs font-bold uppercase tracking-wider">
-                  Pilot Profile & Fleet
-                </span>
-                <span className="text-xs font-mono text-neutral-400">
-                  {isFirebaseLive ? "Cloud Database Synced" : "Local Session Mode"}
-                </span>
-              </div>
-              <h1 className="text-2xl sm:text-3xl font-black font-mono tracking-tight uppercase">
-                Flight Operations Account
+              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#FF5500] mb-1.5">
+                Pilot Account · {isFirebaseLive ? "Cloud Synced" : "Local Session"}
+              </p>
+              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight uppercase leading-none">
+                Flight Operations Profile
               </h1>
             </div>
 
-            {/* Quick action buttons */}
             <div className="flex items-center gap-3">
-              <Link
-                href="/dashboard"
-                className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-mono font-bold tracking-wider text-neutral-300 hover:text-white transition-all flex items-center gap-2"
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => router.push("/dashboard")}
+                rightIcon={<ArrowUpRight className="w-3.5 h-3.5" />}
+                className="cursor-pointer"
               >
-                <span>Hangar</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </Link>
-              <Link
-                href={`/fly?drone=${activeCategory}`}
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF5500] to-amber-500 hover:from-[#ff6600] hover:to-amber-400 text-black font-mono text-xs font-black tracking-wider transition-all shadow-lg shadow-[#FF5500]/20 flex items-center gap-2"
+                Hangar
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => router.push(`/mode?drone=${activeCategory}`)}
+                leftIcon={<Play className="w-3.5 h-3.5 fill-current" />}
+                className="cursor-pointer"
               >
-                <Play className="w-3.5 h-3.5 fill-current" />
-                <span>Launch Simulator</span>
-              </Link>
+                Launch Simulator
+              </Button>
             </div>
           </div>
 
-          {/* Alert feedback banner */}
+          {/* Feedback Alert */}
           {feedback && (
             <div
-              className={`p-4 rounded-2xl border flex items-start gap-3 animate-in fade-in slide-in-from-top-2 duration-300 ${
-                feedback.type === "success"
-                  ? "bg-emerald-950/60 border-emerald-500/40 text-emerald-200"
-                  : feedback.type === "error"
-                  ? "bg-rose-950/60 border-rose-500/40 text-rose-200"
-                  : "bg-cyan-950/60 border-cyan-500/40 text-cyan-200"
+              className={`px-4 py-3 rounded-lg border bg-[#0d0f13] flex items-center gap-3 text-xs ${
+                feedback.type === "error"
+                  ? "border-red-500/40 text-red-200"
+                  : feedback.type === "success"
+                  ? "border-[#FF5500]/40 text-neutral-100"
+                  : "border-white/15 text-neutral-200"
               }`}
             >
-              {feedback.type === "success" && <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />}
-              {feedback.type === "error" && <AlertCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />}
-              {feedback.type === "info" && <Info className="w-5 h-5 text-cyan-400 shrink-0 mt-0.5" />}
-              <div className="text-xs font-mono font-medium leading-relaxed">
-                {feedback.message}
-              </div>
+              {feedback.type === "success" && (
+                <CheckCircle2 className="w-4 h-4 text-[#FF5500] shrink-0" />
+              )}
+              {feedback.type === "error" && (
+                <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+              )}
+              {feedback.type === "info" && (
+                <Info className="w-4 h-4 text-neutral-400 shrink-0" />
+              )}
+              <span>{feedback.message}</span>
             </div>
           )}
 
-          {/* Grid Layout: Left Column = Pilot Profile Credentials, Right Column = Drones Fleet */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-            
-            {/* Left Column: Pilot Identity & Credentials */}
-            <div className="lg:col-span-5 space-y-6">
-              
-              {/* Pilot Card */}
-              <div className="bg-gradient-to-b from-[#111726]/90 to-[#0c101c]/95 border border-white/12 rounded-3xl p-6 shadow-2xl relative overflow-hidden space-y-6">
-                <div className="absolute top-0 right-0 w-32 h-32 bg-[#FF5500]/5 rounded-full blur-2xl pointer-events-none" />
-
-                {/* Pilot Avatar & Badge */}
-                <div className="flex items-center gap-4">
-                  <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[#FF5500]/20 to-amber-500/10 border border-[#FF5500]/40 flex items-center justify-center shrink-0 shadow-[0_0_20px_rgba(255,85,0,0.2)]">
-                    <User className="w-8 h-8 text-[#FF5500]" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono font-bold text-neutral-400 uppercase tracking-widest">
-                        PILOT CALLSIGN
-                      </span>
-                      {isEmailVerified ? (
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-mono text-[10px] font-bold flex items-center gap-1">
-                          <ShieldCheck className="w-3 h-3" /> VERIFIED
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400 font-mono text-[10px] font-bold">
-                          PENDING
-                        </span>
-                      )}
-                    </div>
-                    <h2 className="text-xl font-black font-mono text-white uppercase truncate">
+          {/* Two-Column Workspace */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            {/* Left Column: Pilot Identity & Account Settings */}
+            <section className="lg:col-span-5 bg-[#0d0f13] border border-white/[0.08] rounded-xl p-6 space-y-6">
+              {/* Pilot Identity Summary */}
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 rounded-lg bg-white/[0.04] border border-white/[0.08] flex items-center justify-center shrink-0">
+                  <User className="w-5 h-5 text-[#FF5500]" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-lg font-bold text-white uppercase tracking-tight truncate">
                       {displayName || "Unnamed Pilot"}
                     </h2>
-                    <p className="text-xs font-mono text-neutral-400 truncate">
-                      {user?.email || "No email linked"}
-                    </p>
+                    {isEmailVerified ? (
+                      <span className="px-2 py-0.5 rounded bg-white/[0.06] border border-white/[0.08] text-neutral-300 text-[10px] font-semibold uppercase tracking-wider">
+                        Verified
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleSendVerification}
+                        disabled={isSendingVerify}
+                        className="px-2 py-0.5 rounded bg-[#FF5500]/10 border border-[#FF5500]/30 text-[#FF5500] hover:bg-[#FF5500]/20 text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {isSendingVerify ? "Sending..." : "Verify Email"}
+                      </button>
+                    )}
                   </div>
-                </div>
-
-                {/* Pilot Call Sign Edit Form */}
-                <form onSubmit={handleSaveProfile} className="space-y-4 pt-4 border-t border-white/10">
-                  <div>
-                    <label className="block text-xs font-mono font-bold text-slate-300 uppercase tracking-wider mb-2">
-                      Edit Pilot Call Sign
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="text"
-                        value={displayName}
-                        onChange={(e) => setDisplayName(e.target.value)}
-                        placeholder="e.g. SKY-WARRIOR"
-                        className="w-full bg-[#070b14] border border-white/15 focus:border-[#FF5500] rounded-xl px-4 py-2.5 text-sm font-mono font-bold text-white outline-none transition-colors"
-                      />
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={isUpdatingProfile}
-                    className="w-full py-2.5 rounded-xl bg-white/10 hover:bg-white hover:text-black border border-white/20 text-xs font-mono font-bold tracking-wider uppercase transition-all cursor-pointer disabled:opacity-50"
-                  >
-                    {isUpdatingProfile ? "Updating Call Sign..." : "Save Call Sign"}
-                  </button>
-                </form>
-
-                {/* Pilot Email Edit Form */}
-                <form onSubmit={handleSaveEmail} className="space-y-4 pt-4 border-t border-white/10">
-                  <div>
-                    <label className="block text-xs font-mono font-bold text-slate-300 uppercase tracking-wider mb-2">
-                      Update Email Address
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="pilot@example.com"
-                        className="w-full bg-[#070b14] border border-white/15 focus:border-cyan-400 rounded-xl px-4 py-2.5 text-sm font-mono font-bold text-white outline-none transition-colors"
-                      />
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={isUpdatingEmail}
-                    className="w-full py-2.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500 hover:text-black border border-cyan-500/30 hover:border-cyan-400 text-xs font-mono font-bold tracking-wider text-cyan-300 uppercase transition-all cursor-pointer disabled:opacity-50"
-                  >
-                    {isUpdatingEmail ? "Updating Email..." : "Update Email Address"}
-                  </button>
-                </form>
-
-                {/* Technical Note on Email OTP vs Firebase Verification */}
-                <div className="bg-cyan-950/20 border-l-2 border-l-cyan-400 border border-cyan-500/20 rounded-2xl p-3.5 space-y-1.5">
-                  <div className="flex items-center gap-1.5 text-xs font-mono font-bold text-cyan-300 uppercase">
-                    <Info className="w-3.5 h-3.5" />
-                    <span>How Email Verification Works</span>
-                  </div>
-                  <p className="text-[11px] text-slate-300 leading-relaxed font-sans">
-                    Firebase Authentication handles email updates securely via{" "}
-                    <code className="text-cyan-200 bg-cyan-950/60 px-1 py-0.5 rounded">
-                      verifyBeforeUpdateEmail
-                    </code>
-                    . A secure verification link is dispatched directly to the new address. Third-party OTP mailers (like Brevo) are not required unless 6-digit numerical SMS/email OTP is specifically desired.
+                  <p className="text-xs text-neutral-400 truncate mt-0.5">
+                    {user?.email || "No email linked"}
                   </p>
                 </div>
-
-                {/* Security Actions */}
-                <div className="pt-4 border-t border-white/10 space-y-2">
-                  <span className="text-xs font-mono font-bold text-neutral-400 uppercase tracking-wider block mb-2">
-                    Security & Access
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleResetPassword}
-                    disabled={isSendingReset}
-                    className="w-full py-2.5 px-4 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-mono font-bold text-neutral-300 hover:text-white flex items-center justify-center gap-2 transition-all cursor-pointer"
-                  >
-                    <KeyRound className="w-3.5 h-3.5 text-amber-400" />
-                    <span>{isSendingReset ? "Sending Reset Link..." : "Send Password Reset Link"}</span>
-                  </button>
-                </div>
-
               </div>
-            </div>
 
-            {/* Right Column: Currently Configured Drones & Fleet */}
-            <div className="lg:col-span-7 space-y-6">
-              
-              <div className="flex items-center justify-between pb-2 border-b border-white/10">
+              {/* Call Sign Update */}
+              <form onSubmit={handleSaveProfile} className="space-y-2 pt-5 border-t border-white/[0.07]">
+                <label className="block text-[11px] font-bold uppercase tracking-[0.15em] text-neutral-400">
+                  Pilot Call Sign
+                </label>
+                <div className="flex items-center gap-2.5">
+                  <input
+                    type="text"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="e.g. SKY-WARRIOR"
+                    className="flex-1 min-w-0 h-10 bg-[#08090a] border border-white/[0.1] focus:border-[#FF5500] rounded-lg px-3.5 text-sm font-medium text-white outline-none transition-colors"
+                  />
+                  <Button
+                    type="submit"
+                    variant="secondary"
+                    size="sm"
+                    isLoading={isUpdatingProfile}
+                    className="shrink-0 h-10 px-4 cursor-pointer"
+                  >
+                    Save
+                  </Button>
+                </div>
+              </form>
+
+              {/* Email Update */}
+              <form onSubmit={handleSaveEmail} className="space-y-2 pt-5 border-t border-white/[0.07]">
+                <label className="block text-[11px] font-bold uppercase tracking-[0.15em] text-neutral-400">
+                  Email Address
+                </label>
+                <div className="flex items-center gap-2.5">
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="pilot@example.com"
+                    className="flex-1 min-w-0 h-10 bg-[#08090a] border border-white/[0.1] focus:border-[#FF5500] rounded-lg px-3.5 text-sm font-medium text-white outline-none transition-colors"
+                  />
+                  <Button
+                    type="submit"
+                    variant="secondary"
+                    size="sm"
+                    isLoading={isUpdatingEmail}
+                    className="shrink-0 h-10 px-4 cursor-pointer"
+                  >
+                    Update
+                  </Button>
+                </div>
+                <p className="text-[11px] text-neutral-500">
+                  A verification link is sent to the new address before switching.
+                </p>
+              </form>
+
+              {/* Password Security */}
+              <div className="pt-5 border-t border-white/[0.07] flex items-center justify-between gap-4">
                 <div>
-                  <h3 className="text-lg font-mono font-black uppercase text-white tracking-wider flex items-center gap-2">
-                    <Layers className="w-5 h-5 text-[#FF5500]" />
-                    Configured Fleet
-                  </h3>
-                  <p className="text-xs font-mono text-neutral-400">
-                    Active digital twin engineering presets and custom specifications
+                  <p className="text-[11px] font-bold uppercase tracking-[0.15em] text-neutral-400">
+                    Password & Security
+                  </p>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    Send a password reset link via email
                   </p>
                 </div>
-                <span className="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-xs font-mono font-bold text-neutral-300">
-                  {droneCategories.length} Airframes Ready
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleResetPassword}
+                  isLoading={isSendingReset}
+                  leftIcon={<KeyRound className="w-3.5 h-3.5" />}
+                  className="shrink-0 cursor-pointer"
+                >
+                  Reset
+                </Button>
+              </div>
+            </section>
+
+            {/* Right Column: Configured Fleet */}
+            <section className="lg:col-span-7 space-y-4">
+              <div className="flex items-baseline justify-between pb-2 border-b border-white/[0.08]">
+                <div>
+                  <h2 className="text-sm font-bold uppercase tracking-[0.18em] text-white">
+                    Configured Fleet
+                  </h2>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    Digital twin engineering presets and calibrated airframes
+                  </p>
+                </div>
+                <span className="text-xs font-medium text-neutral-400">
+                  {FLEET_PLATFORMS.length} Platforms
                 </span>
               </div>
 
-              {/* Aircraft Fleet List */}
-              <div className="space-y-4">
-                {droneCategories.map((item) => {
+              <div className="space-y-3">
+                {FLEET_PLATFORMS.map((item) => {
                   const droneModel = getDroneById(item.droneModelId) || DRONES[0];
-                  const savedConfig = savedConfigs.find((c) => c.identity.category === item.category);
-                  const presetConfig = DIGITAL_TWIN_PRESETS.find((p) => p.identity.category === item.category);
+                  const savedConfig = savedConfigs.find(
+                    (c) => c.identity.category === item.category
+                  );
+                  const presetConfig = DIGITAL_TWIN_PRESETS.find(
+                    (p) => p.identity.category === item.category
+                  );
                   const effectiveConfig = savedConfig || presetConfig;
-
                   const isActive = activeCategory === item.category;
 
-                  const totalMassKg = effectiveConfig?.massProperties.totalMassKg ?? droneModel.baseMassKg;
-                  const motorCount = item.category === "octacopter" ? 8 : item.category === "hexacopter" ? 6 : 4;
-                  const batteryCells = effectiveConfig?.battery?.cellCount ?? droneModel.batteryCells;
+                  const totalMassKg =
+                    effectiveConfig?.massProperties.totalMassKg ?? droneModel.baseMassKg;
+                  const motorCount =
+                    item.category === "octacopter"
+                      ? 8
+                      : item.category === "hexacopter"
+                      ? 6
+                      : 4;
+                  const batteryCells =
+                    effectiveConfig?.battery?.cellCount ?? droneModel.batteryCells;
 
                   return (
                     <div
                       key={item.category}
-                      className={`rounded-3xl border p-5 transition-all relative overflow-hidden ${
+                      className={`relative rounded-xl border bg-[#0d0f13] p-5 transition-colors ${
                         isActive
-                          ? "bg-gradient-to-b from-[#141b2c]/95 to-[#0d121e]/98 border-[#FF5500]/50 shadow-[0_0_25px_rgba(255,85,0,0.12)]"
-                          : "bg-gradient-to-b from-[#111726]/80 to-[#0a0e18]/90 border-white/10 hover:border-white/20"
+                          ? "border-[#FF5500]/45"
+                          : "border-white/[0.08] hover:border-white/[0.16]"
                       }`}
                     >
-                      {/* Active marker */}
+                      {/* Left active accent indicator matching Hangar sidebar */}
                       {isActive && (
-                        <div className="absolute top-0 right-0 bg-[#FF5500] text-black font-mono font-black text-[9px] px-3 py-1 rounded-bl-xl uppercase tracking-wider shadow-sm flex items-center gap-1">
-                          <CheckCircle2 className="w-3 h-3" /> ACTIVE IN SIMULATOR
-                        </div>
+                        <span className="absolute left-0 top-5 bottom-5 w-[3px] rounded-r-full bg-[#FF5500]" />
                       )}
 
-                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                        <div className="space-y-2 max-w-lg">
-                          <div className="flex items-center gap-2">
-                            <span className="px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-mono font-bold text-neutral-300 uppercase tracking-wider">
-                              {item.badge}
-                            </span>
-                            <span className="text-xs font-mono text-[#FF5500] font-bold uppercase">
-                              {savedConfig ? "Custom Calibrated" : "Factory Specification"}
-                            </span>
-                          </div>
-
-                          <h4 className="text-lg font-mono font-black text-white uppercase leading-snug">
-                            {effectiveConfig?.identity.name || droneModel.name}
-                          </h4>
-
-                          <p className="text-xs text-neutral-400 font-sans leading-relaxed">
-                            {item.description}
-                          </p>
-
-                          {/* Engineering Specs Strip */}
-                          <div className="grid grid-cols-3 gap-2.5 pt-3">
-                            <div className="bg-black/40 border border-white/5 rounded-xl p-2 text-center">
-                              <span className="text-[10px] font-mono text-neutral-400 uppercase tracking-widest block">
-                                Mass
-                              </span>
-                              <span className="text-sm font-mono font-black text-white">
-                                {totalMassKg.toFixed(2)} kg
-                              </span>
+                      <div className="space-y-4">
+                        {/* Title + Status */}
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-2.5">
+                              <h3 className="text-base font-bold uppercase tracking-tight text-white">
+                                {effectiveConfig?.identity.name || droneModel.name}
+                              </h3>
+                              {isActive && (
+                                <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#FF5500]">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#FF5500]" />
+                                  Active
+                                </span>
+                              )}
                             </div>
-
-                            <div className="bg-black/40 border border-white/5 rounded-xl p-2 text-center">
-                              <span className="text-[10px] font-mono text-neutral-400 uppercase tracking-widest block">
-                                Motors
-                              </span>
-                              <span className="text-sm font-mono font-black text-cyan-400">
-                                {motorCount}x Rotors
-                              </span>
-                            </div>
-
-                            <div className="bg-black/40 border border-white/5 rounded-xl p-2 text-center">
-                              <span className="text-[10px] font-mono text-neutral-400 uppercase tracking-widest block">
-                                Battery
-                              </span>
-                              <span className="text-sm font-mono font-black text-emerald-400">
-                                {batteryCells}S LiPo
-                              </span>
-                            </div>
+                            <p className="text-[11px] font-medium uppercase tracking-wider text-neutral-500 mt-0.5">
+                              {item.badge} · {savedConfig ? "Custom Calibrated" : "Factory Spec"}
+                            </p>
                           </div>
                         </div>
 
-                        {/* Action Buttons Column */}
-                        <div className="flex sm:flex-col gap-2 shrink-0 pt-2 sm:pt-0 sm:min-w-[150px]">
-                          <Link
-                            href={`/configure?drone=${item.category}`}
-                            className="flex-1 sm:flex-none py-2 px-3 rounded-xl bg-white/10 hover:bg-white hover:text-black border border-white/20 text-xs font-mono font-bold text-white uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                          >
-                            <Settings2 className="w-3.5 h-3.5" />
-                            <span>Edit Config</span>
-                          </Link>
+                        <p className="text-xs text-neutral-400 leading-relaxed">
+                          {item.description}
+                        </p>
 
-                          <Link
-                            href={`/fly?drone=${item.category}`}
-                            className="flex-1 sm:flex-none py-2 px-3 rounded-xl bg-gradient-to-r from-[#FF5500]/20 to-amber-500/20 hover:from-[#FF5500] hover:to-amber-500 border border-[#FF5500]/40 hover:border-[#FF5500] text-xs font-mono font-bold text-amber-300 hover:text-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+                        {/* Clean Typographic Specs Strip (No nested boxes, no neon text) */}
+                        <div className="grid grid-cols-3 gap-4 py-3 border-y border-white/[0.06]">
+                          <div>
+                            <div className="flex items-baseline gap-1">
+                              <span className="text-lg font-bold text-white leading-none">
+                                {totalMassKg.toFixed(2)}
+                              </span>
+                              <span className="text-[11px] text-neutral-500">kg</span>
+                            </div>
+                            <span className="text-[10px] font-bold uppercase tracking-[0.15em] text-neutral-500 mt-1 block">
+                              Mass
+                            </span>
+                          </div>
+
+                          <div>
+                            <div className="flex items-baseline gap-1">
+                              <span className="text-lg font-bold text-white leading-none">
+                                {motorCount}
+                              </span>
+                              <span className="text-[11px] text-neutral-500">Rotors</span>
+                            </div>
+                            <span className="text-[10px] font-bold uppercase tracking-[0.15em] text-neutral-500 mt-1 block">
+                              Propulsion
+                            </span>
+                          </div>
+
+                          <div>
+                            <div className="flex items-baseline gap-1">
+                              <span className="text-lg font-bold text-white leading-none">
+                                {batteryCells}S
+                              </span>
+                              <span className="text-[11px] text-neutral-500">LiPo</span>
+                            </div>
+                            <span className="text-[10px] font-bold uppercase tracking-[0.15em] text-neutral-500 mt-1 block">
+                              Battery
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Proportional Action Buttons */}
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => router.push(`/configure?drone=${item.category}`)}
+                            leftIcon={<Settings2 className="w-3.5 h-3.5" />}
+                            className="cursor-pointer"
                           >
-                            <Play className="w-3.5 h-3.5 fill-current" />
-                            <span>Fly Aircraft</span>
-                          </Link>
+                            Edit Config
+                          </Button>
+
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => router.push(`/fly?drone=${item.category}`)}
+                            leftIcon={<Play className="w-3.5 h-3.5 fill-current" />}
+                            className="cursor-pointer"
+                          >
+                            Fly Aircraft
+                          </Button>
 
                           {!isActive && (
-                            <button
-                              type="button"
+                            <Button
+                              variant="outline"
+                              size="sm"
                               onClick={() => handleSetActiveDrone(item.category)}
-                              className="flex-1 sm:flex-none py-1.5 px-3 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-[11px] font-mono font-semibold text-neutral-400 hover:text-white uppercase tracking-wider transition-all cursor-pointer"
+                              className="cursor-pointer"
                             >
                               Set Active
-                            </button>
+                            </Button>
                           )}
                         </div>
                       </div>
@@ -520,11 +521,8 @@ export default function ProfilePage() {
                   );
                 })}
               </div>
-
-            </div>
-
+            </section>
           </div>
-
         </main>
       </div>
     </ProtectedRoute>

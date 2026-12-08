@@ -42,7 +42,7 @@ export class RemoteDroneManager {
     for (const p of remotePlayers) {
       let instance = this.drones.get(p.playerId);
       if (!instance) {
-        instance = this.createRemoteDroneMesh(p.callsign, p.droneType || p.airframeType);
+        instance = this.createRemoteDroneMesh(p.callsign, p.droneType || p.airframeType, p.droneName);
         this.drones.set(p.playerId, instance);
         this.group.add(instance.group);
       }
@@ -139,7 +139,7 @@ export class RemoteDroneManager {
   }
 
 
-  private createRemoteDroneMesh(callsign: string, droneType?: string): RemoteDroneInstance {
+  private createRemoteDroneMesh(callsign: string, droneType?: string, droneName?: string): RemoteDroneInstance {
     const group = new THREE.Group();
 
     // Materials
@@ -301,49 +301,38 @@ export class RemoteDroneManager {
       rotors.push(rotorGroup);
     });
 
-    // Remote Pilot Name Tag Billboard
+    // Remote Pilot Name Tag Billboard (Matte Aerospace Theme)
     const canvas = document.createElement("canvas");
     canvas.width = 512;
     canvas.height = 128;
     const ctx = canvas.getContext("2d");
     if (ctx) {
-      // Dark high-contrast rounded badge
-      ctx.fillStyle = "rgba(15, 23, 42, 0.90)";
+      ctx.fillStyle = "rgba(13, 15, 19, 0.92)";
       ctx.beginPath();
-      ctx.roundRect(12, 16, 488, 96, 28);
+      ctx.roundRect(12, 16, 488, 96, 20);
       ctx.fill();
 
-      // Neon Cyan border for remote pilots
-      ctx.strokeStyle = "#06B6D4";
-      ctx.lineWidth = 6;
+      ctx.strokeStyle = "#FF5500";
+      ctx.lineWidth = 5;
       ctx.stroke();
 
-      // Glowing cyan beacon indicator (left)
-      ctx.fillStyle = "#06B6D4";
+      ctx.fillStyle = "#FF5500";
       ctx.beginPath();
-      ctx.arc(60, 64, 14, 0, Math.PI * 2);
+      ctx.arc(54, 64, 10, 0, Math.PI * 2);
       ctx.fill();
 
-      // Inner bright white dot
-      ctx.fillStyle = "#FFFFFF";
-      ctx.beginPath();
-      ctx.arc(60, 64, 6, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Remote pilot callsign / name
       const name = callsign.toUpperCase();
       const displayName = name.length > 18 ? name.substring(0, 16) + "…" : name;
       ctx.fillStyle = "#FFFFFF";
-      ctx.font = "900 36px monospace";
+      ctx.font = "bold 32px sans-serif";
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      ctx.fillText(displayName, 95, 64);
+      ctx.fillText(displayName, 84, 52);
 
-      // "PILOT" tag on the right
-      ctx.fillStyle = "#06B6D4";
-      ctx.font = "bold 24px monospace";
-      ctx.textAlign = "right";
-      ctx.fillText("PILOT", 470, 64);
+      const subLabel = (droneName || droneType || "UAV").toUpperCase();
+      ctx.fillStyle = "#A3A3A3";
+      ctx.font = "600 20px monospace";
+      ctx.fillText(subLabel.length > 26 ? subLabel.substring(0, 24) + "…" : subLabel, 84, 88);
     }
     const texture = new THREE.CanvasTexture(canvas);
     texture.minFilter = THREE.LinearFilter;

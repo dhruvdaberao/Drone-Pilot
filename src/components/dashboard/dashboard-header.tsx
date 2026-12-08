@@ -45,28 +45,12 @@ export function DashboardHeader() {
           </span>
         </Link>
 
-        {/* Nav Links (Multiplayer & Admin Deck) */}
+        {/* Nav Links (Admin Deck when authorized) */}
         <nav className="flex items-center gap-2 sm:gap-5 text-[11px] sm:text-xs font-bold tracking-wider">
-          <Link
-            href="/multiplayer"
-            className={`relative py-1.5 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
-              isMultiplayerActive
-                ? "text-white"
-                : "text-neutral-400 hover:text-white"
-            }`}
-          >
-            <span className="w-1.5 h-1.5 rounded-full bg-[#00FFAA] animate-pulse shrink-0" />
-            <Users className="h-3.5 w-3.5 sm:hidden" />
-            <span className="hidden xs:inline sm:inline">MULTIPLAYER</span>
-            {isMultiplayerActive && (
-              <span className="absolute bottom-0 left-0 right-0 h-[2px] rounded-full bg-[#FF5500]" />
-            )}
-          </Link>
-
           {isAdmin && (
             <Link
               href="/admin"
-              className={`relative py-1.5 transition-colors flex items-center gap-1 whitespace-nowrap px-2 rounded border ${
+              className={`relative py-1.5 transition-colors flex items-center gap-1 whitespace-nowrap px-2.5 rounded border ${
                 isAdminActive
                   ? "text-white bg-[#FF5500]/20 border-[#FF5500]"
                   : "text-[#FF5500] hover:text-white bg-[#FF5500]/10 border-[#FF5500]/30"
@@ -75,9 +59,6 @@ export function DashboardHeader() {
               <ShieldCheck className="h-3 w-3 shrink-0" />
               <span className="hidden sm:inline">ADMIN DECK</span>
               <span className="sm:hidden">ADMIN</span>
-              {isAdminActive && (
-                <span className="absolute -bottom-[5px] left-0 right-0 h-[2px] rounded-full bg-[#FF5500]" />
-              )}
             </Link>
           )}
         </nav>

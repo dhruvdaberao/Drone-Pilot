@@ -10,7 +10,8 @@ import { PasswordInput } from "../ui/password-input";
 import { Button } from "../ui/button";
 import { GoogleIcon } from "../ui/google-icon";
 import { AuthCard } from "./auth-card";
-import { Mail, Lock, ArrowRight, AlertCircle } from "lucide-react";
+import { getGoogleLocalLink } from "@/lib/firebase/google-local-link";
+import { Mail, Lock, ArrowRight, AlertCircle, ExternalLink } from "lucide-react";
 
 export function LoginForm() {
   const router = useRouter();
@@ -21,6 +22,7 @@ export function LoginForm() {
   const [rememberMe, setRememberMe] = useState(false);
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
   const [authError, setAuthError] = useState<string | null>(null);
+  const [googleLocalLink, setGoogleLocalLink] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
 
@@ -28,6 +30,7 @@ export function LoginForm() {
     e.preventDefault();
     e.stopPropagation();
     setAuthError(null);
+    setGoogleLocalLink(null);
 
     const validationErrors = validateLoginForm(email, password);
     if (Object.keys(validationErrors).length > 0) {
@@ -53,12 +56,15 @@ export function LoginForm() {
 
   const handleGoogleSignIn = async () => {
     setAuthError(null);
+    setGoogleLocalLink(null);
     setIsGoogleLoading(true);
     try {
       await loginWithGoogle();
       router.push("/dashboard");
     } catch (err: unknown) {
-      if (err instanceof Error) {
+      if (err instanceof Error && err.message === "__GOOGLE_LOCAL_LINK_REQUIRED__") {
+        setGoogleLocalLink(getGoogleLocalLink() || "http://localhost:3000/login");
+      } else if (err instanceof Error) {
         setAuthError(err.message);
       } else {
         setAuthError("Google authentication could not be completed.");
@@ -74,7 +80,6 @@ export function LoginForm() {
       subheading="Enter the flight experience."
       belowCard={
         <>
-          {/* Subtle Canvas-blended Divider */}
           <div className="relative flex items-center justify-center my-6">
             <div className="absolute inset-0 flex items-center">
               <div className="w-full border-t border-white/10" />
@@ -84,7 +89,6 @@ export function LoginForm() {
             </div>
           </div>
 
-          {/* Premium Google OAuth Bar Button with Warm Tint */}
           <Button
             type="button"
             variant="secondary"
@@ -98,7 +102,19 @@ export function LoginForm() {
             CONTINUE WITH GOOGLE
           </Button>
 
-          {/* New User Account Switch */}
+          {googleLocalLink && (
+            <div className="mt-3 p-3 rounded-lg bg-[#0d0f13] border border-white/[0.1] text-xs text-neutral-300 text-center space-y-1.5 animate-in fade-in duration-200">
+              <p>If you want to continue via Google, use this local link:</p>
+              <a
+                href={googleLocalLink}
+                className="inline-flex items-center gap-1.5 text-[#FF5500] hover:text-white font-mono font-semibold underline break-all"
+              >
+                <span>{googleLocalLink}</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              </a>
+            </div>
+          )}
+
           <div className="relative flex justify-center pt-6 pb-2">
             <p className="text-center text-xs font-bold tracking-wider uppercase text-neutral-500">
               NEW PILOT?{" "}
@@ -115,8 +131,8 @@ export function LoginForm() {
     >
       <div className="space-y-3">
         {authError && (
-          <div className="flex items-start gap-2 text-xs font-medium text-red-600 py-0.5 animate-in fade-in duration-200">
-            <AlertCircle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
+          <div className="flex items-start gap-2 text-xs font-medium text-red-500 py-0.5 animate-in fade-in duration-200">
+            <AlertCircle className="h-4 w-4 shrink-0 text-red-500 mt-0.5" />
             <span className="leading-snug">{authError}</span>
           </div>
         )}

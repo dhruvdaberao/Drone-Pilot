@@ -45,6 +45,9 @@ export function mapFirebaseAuthError(error: unknown): string {
       case "auth/popup-blocked":
         return "Authentication window was blocked by your browser. Please allow popups.";
 
+      case "auth/unauthorized-domain":
+        return "__GOOGLE_LOCAL_LINK_REQUIRED__";
+
       case "auth/account-exists-with-different-credential":
         return "An account already exists with the same email using a different sign-in method.";
 

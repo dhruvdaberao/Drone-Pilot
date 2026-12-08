@@ -1,33 +1,26 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import Link from "next/link";
 import {
   Users,
   Search,
-  Filter,
-  ShieldCheck,
-  ShieldAlert,
-  Clock,
-  Calendar,
   RefreshCw,
-  ArrowLeft,
-  ChevronRight,
   Copy,
   Check,
   Eye,
-  Activity,
   UserCheck,
-  UserX,
+  Plane,
+  Radio,
   AlertCircle,
-  ExternalLink,
+  Lock,
+  Globe,
+  Database,
 } from "lucide-react";
 import { useAuth } from "@/context/auth-context";
+import { DashboardHeader } from "@/components/dashboard/dashboard-header";
 import { AdminGuard } from "@/components/admin/admin-guard";
 import { AdminUserDetailModal } from "@/components/admin/admin-user-detail-modal";
-import { DroneIcon } from "@/components/ui/drone-icon";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 
 interface AdminUserItem {
   uid: string;
@@ -40,6 +33,9 @@ interface AdminUserItem {
   lastSignInTime: string | null;
   providerIds: string[];
   lastSelectedDrone?: string | null;
+  configCount?: number;
+  totalSimulations?: number;
+  lastRegionId?: string | null;
   isActive: boolean;
 }
 
@@ -49,6 +45,18 @@ interface AdminMetrics {
   verifiedUsers: number;
   unverifiedUsers: number;
   disabledUsers: number;
+  totalConfigs?: number;
+  totalSimulations?: number;
+  totalRooms?: number;
+}
+
+interface RoomSummary {
+  roomCode: string;
+  sessionName: string;
+  selectedMap: string;
+  isPrivate?: boolean;
+  status: string;
+  participants: Array<{ userId: string; callsign: string; droneCategory: string }>;
 }
 
 export default function AdminPage() {
@@ -59,25 +67,37 @@ export default function AdminPage() {
   );
 }
 
+function formatProvider(providerIds: string[] = []): string {
+  if (providerIds.some((p) => p.includes("google"))) return "Google";
+  if (providerIds.some((p) => p.includes("password"))) return "Email";
+  return "Firebase";
+}
+
 function AdminDashboardContent() {
-  const { user, getIdToken } = useAuth();
+  const { getIdToken } = useAuth();
   const [users, setUsers] = useState<AdminUserItem[]>([]);
+  const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [metrics, setMetrics] = useState<AdminMetrics>({
     totalUsers: 0,
     activeUsers: 0,
     verifiedUsers: 0,
     unverifiedUsers: 0,
     disabledUsers: 0,
+    totalConfigs: 0,
+    totalSimulations: 0,
+    totalRooms: 0,
   });
+  const [directoryMode, setDirectoryMode] = useState<
+    "firebase-admin" | "live-session-limited" | "mock" | null
+  >(null);
+  const [showDbHelp, setShowDbHelp] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Filter and search states
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive" | "disabled">("all");
   const [verifiedFilter, setVerifiedFilter] = useState<"all" | "verified" | "unverified">("all");
 
-  // User detail modal state
   const [selectedUserUid, setSelectedUserUid] = useState<string | null>(null);
   const [copiedUid, setCopiedUid] = useState<string | null>(null);
 
@@ -91,18 +111,27 @@ function AdminDashboardContent() {
       if (statusFilter !== "all") params.set("status", statusFilter);
       if (verifiedFilter !== "all") params.set("verified", verifiedFilter);
 
-      const res = await fetch(`/api/admin/users?${params.toString()}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
+      const [usersRes, roomsRes] = await Promise.all([
+        fetch(`/api/admin/users?${params.toString()}`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        }),
+        fetch("/api/multiplayer/rooms", { cache: "no-store" }).catch(() => null),
+      ]);
 
-      if (!res.ok) {
-        const errJson = await res.json().catch(() => ({}));
-        throw new Error(errJson.error || `HTTP error ${res.status}`);
+      if (!usersRes.ok) {
+        const errJson = await usersRes.json().catch(() => ({}));
+        throw new Error(errJson.error || `HTTP error ${usersRes.status}`);
       }
 
-      const data = await res.json();
+      const data = await usersRes.json();
       setUsers(data.users || []);
       if (data.metrics) setMetrics(data.metrics);
+      if (data.directoryMode) setDirectoryMode(data.directoryMode);
+
+      if (roomsRes && roomsRes.ok) {
+        const rData = await roomsRes.json().catch(() => ({}));
+        setRooms(Array.isArray(rData?.rooms) ? rData.rooms : []);
+      }
     } catch (err: any) {
       setError(err.message || "Failed to load user directory.");
     } finally {
@@ -126,171 +155,164 @@ function AdminDashboardContent() {
     setVerifiedFilter("all");
   };
 
-  const hasActiveFilters = searchQuery !== "" || statusFilter !== "all" || verifiedFilter !== "all";
+  const hasActiveFilters =
+    searchQuery !== "" || statusFilter !== "all" || verifiedFilter !== "all";
 
   return (
-    <div className="min-h-screen bg-[#08090a] text-white flex flex-col font-sans selection:bg-[#FF5500]">
-      {/* Top Aerospace Command Navigation */}
-      <header className="sticky top-0 z-40 flex items-center justify-between border-b border-white/10 bg-[#0c0d0e]/95 backdrop-blur-md px-4 sm:px-8 py-3.5">
-        <div className="flex items-center gap-3">
-          <Link href="/dashboard" className="flex items-center gap-2.5 group">
-            <DroneIcon invert className="h-5 w-5 transition-transform group-hover:scale-105" />
-            <span className="font-sans text-sm sm:text-base font-bold tracking-widest text-white uppercase flex items-center gap-1.5">
-              DRONE <span className="text-[#FF5500]">PILOT</span>
-            </span>
-          </Link>
-          <span className="hidden sm:inline-block text-neutral-600">/</span>
-          <span className="px-2.5 py-0.5 rounded text-[11px] font-bold uppercase tracking-wider bg-orange-950/60 border border-orange-700/60 text-[#FF5500]">
-            Admin Deck
-          </span>
-        </div>
+    <div className="min-h-dvh bg-[#08090a] text-white flex flex-col font-sans selection:bg-[#FF5500]">
+      <DashboardHeader />
 
-        <div className="flex items-center gap-3">
-          <span className="hidden md:inline-block text-xs text-neutral-400">
-            Admin Station: <strong className="text-white">{user?.email}</strong>
-          </span>
-          <Link href="/dashboard">
-            <Button
-              variant="outline"
-              size="sm"
-              className="text-xs border-neutral-700 hover:border-neutral-500"
-              leftIcon={<ArrowLeft className="w-3.5 h-3.5" />}
-            >
-              Flight Hangar
-            </Button>
-          </Link>
-        </div>
-      </header>
-
-      {/* Main Admin Workspace Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-8 space-y-8">
-        {/* Title & Action Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-24 pb-16 space-y-6">
+        {/* Page Header */}
+        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 pb-6 border-b border-white/[0.08]">
           <div>
-            <h1 className="text-xl sm:text-2xl font-black uppercase tracking-wider text-white">
-              User Management & Pilot Registry
+            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#FF5500] mb-1.5">
+              Admin Deck · Operations Oversight
+            </p>
+            <h1 className="text-2xl sm:text-3xl font-extrabold uppercase tracking-tight leading-none text-white">
+              Pilot Registry & Fleet
             </h1>
-            <p className="text-xs text-neutral-400 mt-1">
-              Secure administrative access control, account verification, and multi-user telemetry oversight.
+            <p className="text-xs text-neutral-400 mt-2">
+              Real-time overview of registered pilots, configured aircraft, flight telemetry, and multiplayer rooms.
             </p>
           </div>
 
-          <Button
-            onClick={() => fetchUsers()}
-            variant="outline"
-            size="sm"
-            className="self-start sm:self-auto border-neutral-700 hover:border-neutral-500 text-xs"
-            leftIcon={<RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin text-[#FF5500]" : ""}`} />}
-          >
-            Refresh Directory
-          </Button>
+          <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+            {directoryMode === "live-session-limited" && (
+              <button
+                type="button"
+                onClick={() => setShowDbHelp((v) => !v)}
+                className="h-9 px-3 rounded bg-[#0d0f13] hover:bg-white/[0.05] border border-white/[0.1] text-[11px] font-medium text-neutral-300 flex items-center gap-1.5 cursor-pointer transition-colors"
+                title="Click for full historical Firebase Auth sync info"
+              >
+                <Database className="w-3.5 h-3.5 text-[#FF5500]" />
+                <span>Registry Mode</span>
+              </button>
+            )}
+            <Button
+              onClick={() => fetchUsers()}
+              variant="secondary"
+              size="sm"
+              className="cursor-pointer"
+              leftIcon={
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${loading ? "animate-spin text-[#FF5500]" : ""}`}
+                />
+              }
+            >
+              Refresh
+            </Button>
+          </div>
         </div>
 
-        {/* Global Metric Overview Cards */}
+        {/* Optional Collapsible DB Info when Admin Service Account isn't configured */}
+        {showDbHelp && directoryMode === "live-session-limited" && (
+          <div className="p-4 rounded-xl border border-white/[0.1] bg-[#0d0f13] text-xs text-neutral-300 space-y-1.5">
+            <p className="font-semibold text-white">
+              Syncing All Historical Firebase Accounts
+            </p>
+            <p className="text-neutral-400 leading-relaxed">
+              Pilots who sign in or fly on this server appear automatically below. To also pull older accounts directly from Google Firebase Auth, generate a Private Key in Firebase Console (Project Settings → Service accounts) and add it to <code className="text-white">.env.local</code>.
+            </p>
+          </div>
+        )}
+
+        {/* Metric Summary Grid */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {/* Card 1: Total Users */}
-          <div className="bg-[#0e1014] border border-white/10 rounded-xl p-5 relative overflow-hidden">
+          <div className="bg-[#0d0f13] border border-white/[0.08] rounded-xl p-5">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] uppercase font-bold tracking-widest text-neutral-500">
+              <span className="text-[10px] uppercase font-bold tracking-[0.15em] text-neutral-500">
                 Registered Pilots
               </span>
               <Users className="w-4 h-4 text-[#FF5500]" />
             </div>
-            <p className="text-2xl sm:text-3xl font-black text-white mt-2">
+            <p className="text-2xl sm:text-3xl font-extrabold text-white mt-2 leading-none">
               {metrics.totalUsers}
             </p>
-            <p className="text-[11px] text-neutral-400 mt-1">
-              Total Firebase & Application Accounts
+            <p className="text-[11px] text-neutral-500 mt-2">
+              {metrics.activeUsers} active in last 7 days
             </p>
           </div>
 
-          {/* Card 2: Active Users */}
-          <div className="bg-[#0e1014] border border-white/10 rounded-xl p-5 relative overflow-hidden">
+          <div className="bg-[#0d0f13] border border-white/[0.08] rounded-xl p-5">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] uppercase font-bold tracking-widest text-neutral-500">
-                Active Pilots (7D)
+              <span className="text-[10px] uppercase font-bold tracking-[0.15em] text-neutral-500">
+                Verified Accounts
               </span>
-              <Activity className="w-4 h-4 text-emerald-400" />
+              <UserCheck className="w-4 h-4 text-neutral-400" />
             </div>
-            <p className="text-2xl sm:text-3xl font-black text-emerald-400 mt-2">
-              {metrics.activeUsers}
-            </p>
-            <p className="text-[11px] text-neutral-400 mt-1">
-              {metrics.totalUsers > 0
-                ? `${Math.round((metrics.activeUsers / metrics.totalUsers) * 100)}% active flight rate`
-                : "0% active"}
-            </p>
-          </div>
-
-          {/* Card 3: Verified Users */}
-          <div className="bg-[#0e1014] border border-white/10 rounded-xl p-5 relative overflow-hidden">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] uppercase font-bold tracking-widest text-neutral-500">
-                Email Verified
-              </span>
-              <UserCheck className="w-4 h-4 text-cyan-400" />
-            </div>
-            <p className="text-2xl sm:text-3xl font-black text-cyan-400 mt-2">
+            <p className="text-2xl sm:text-3xl font-extrabold text-white mt-2 leading-none">
               {metrics.verifiedUsers}
             </p>
-            <p className="text-[11px] text-neutral-400 mt-1">
-              Verified identity credentials
+            <p className="text-[11px] text-neutral-500 mt-2">
+              {metrics.unverifiedUsers} pending confirmation
             </p>
           </div>
 
-          {/* Card 4: Unverified / Pending */}
-          <div className="bg-[#0e1014] border border-white/10 rounded-xl p-5 relative overflow-hidden">
+          <div className="bg-[#0d0f13] border border-white/[0.08] rounded-xl p-5">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] uppercase font-bold tracking-widest text-neutral-500">
-                Pending Verification
+              <span className="text-[10px] uppercase font-bold tracking-[0.15em] text-neutral-500">
+                Configured Twins
               </span>
-              <UserX className="w-4 h-4 text-amber-400" />
+              <Plane className="w-4 h-4 text-neutral-400" />
             </div>
-            <p className="text-2xl sm:text-3xl font-black text-amber-400 mt-2">
-              {metrics.unverifiedUsers}
+            <p className="text-2xl sm:text-3xl font-extrabold text-white mt-2 leading-none">
+              {metrics.totalConfigs ?? 0}
             </p>
-            <p className="text-[11px] text-neutral-400 mt-1">
-              Accounts awaiting confirmation
+            <p className="text-[11px] text-neutral-500 mt-2">
+              {metrics.totalSimulations ?? 0} logged flight sessions
+            </p>
+          </div>
+
+          <div className="bg-[#0d0f13] border border-white/[0.08] rounded-xl p-5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] uppercase font-bold tracking-[0.15em] text-neutral-500">
+                Multiplayer Rooms
+              </span>
+              <Radio className="w-4 h-4 text-[#FF5500]" />
+            </div>
+            <p className="text-2xl sm:text-3xl font-extrabold text-white mt-2 leading-none">
+              {rooms.length || metrics.totalRooms || 0}
+            </p>
+            <p className="text-[11px] text-neutral-500 mt-2">
+              Persistent squadron rooms
             </p>
           </div>
         </div>
 
         {/* Filter & Search Bar */}
-        <div className="bg-[#0e1014] border border-white/10 rounded-xl p-4 sm:p-5 flex flex-col md:flex-row items-stretch md:items-center gap-3">
-          {/* Search Input */}
+        <div className="bg-[#0d0f13] border border-white/[0.08] rounded-xl p-3.5 flex flex-col md:flex-row items-stretch md:items-center gap-3">
           <div className="relative flex-1">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500" />
-            <Input
+            <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-500" />
+            <input
               type="text"
-              placeholder="Search by pilot name, email, or Firebase UID..."
+              placeholder="Search by pilot name, email, or UID..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-9 bg-[#14161b] border-white/10 text-xs text-white placeholder:text-neutral-500"
+              className="w-full h-10 bg-[#08090a] border border-white/[0.1] focus:border-[#FF5500] rounded-lg pl-10 pr-3.5 text-xs text-white placeholder:text-neutral-500 outline-none transition-colors"
             />
           </div>
 
-          {/* Activity Status Dropdown */}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as any)}
-              className="bg-[#14161b] border border-white/10 text-neutral-300 text-xs rounded-md px-3 py-2 focus:outline-none focus:border-[#FF5500]"
+              className="h-10 bg-[#08090a] border border-white/[0.1] focus:border-[#FF5500] text-neutral-300 text-xs rounded-lg px-3 outline-none transition-colors"
             >
-              <option value="all">All Activity Statuses</option>
-              <option value="active">Active Pilots Only</option>
-              <option value="inactive">Inactive / Dormant</option>
-              <option value="disabled">Disabled Accounts</option>
+              <option value="all">All Statuses</option>
+              <option value="active">Active Pilots</option>
+              <option value="inactive">Dormant</option>
+              <option value="disabled">Disabled</option>
             </select>
 
-            {/* Email Verification Dropdown */}
             <select
               value={verifiedFilter}
               onChange={(e) => setVerifiedFilter(e.target.value as any)}
-              className="bg-[#14161b] border border-white/10 text-neutral-300 text-xs rounded-md px-3 py-2 focus:outline-none focus:border-[#FF5500]"
+              className="h-10 bg-[#08090a] border border-white/[0.1] focus:border-[#FF5500] text-neutral-300 text-xs rounded-lg px-3 outline-none transition-colors"
             >
               <option value="all">All Verification</option>
-              <option value="verified">Verified Only</option>
-              <option value="unverified">Unverified Only</option>
+              <option value="verified">Verified</option>
+              <option value="unverified">Unverified</option>
             </select>
 
             {hasActiveFilters && (
@@ -298,7 +320,7 @@ function AdminDashboardContent() {
                 variant="ghost"
                 size="sm"
                 onClick={handleResetFilters}
-                className="text-neutral-400 hover:text-white text-xs px-2"
+                className="cursor-pointer"
               >
                 Reset
               </Button>
@@ -306,35 +328,35 @@ function AdminDashboardContent() {
           </div>
         </div>
 
-        {/* User Directory Table */}
-        <div className="bg-[#0e1014] border border-white/10 rounded-xl overflow-hidden shadow-xl">
+        {/* Pilot Directory Table */}
+        <div className="bg-[#0d0f13] border border-white/[0.08] rounded-xl overflow-hidden">
           {error && (
-            <div className="p-4 bg-red-950/40 border-b border-red-800 text-red-300 text-xs flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
+            <div className="px-4 py-3 bg-red-950/30 border-b border-red-500/30 text-red-200 text-xs flex items-center gap-2.5">
+              <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
               <span>{error}</span>
             </div>
           )}
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-[#121419] border-b border-white/10 text-[10px] uppercase font-bold tracking-wider text-neutral-400">
+              <thead className="bg-[#12151b] border-b border-white/[0.08] text-[10px] uppercase font-bold tracking-[0.15em] text-neutral-400">
                 <tr>
-                  <th className="py-3 px-4">Pilot Profile</th>
-                  <th className="py-3 px-4">Firebase UID</th>
-                  <th className="py-3 px-4">Account Created</th>
-                  <th className="py-3 px-4">Last Active</th>
-                  <th className="py-3 px-4">Verification</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                  <th className="py-3.5 px-4">Pilot</th>
+                  <th className="py-3.5 px-4">Auth</th>
+                  <th className="py-3.5 px-4">Aircraft & Flights</th>
+                  <th className="py-3.5 px-4">Last Active</th>
+                  <th className="py-3.5 px-4">Verification</th>
+                  <th className="py-3.5 px-4">Status</th>
+                  <th className="py-3.5 px-4 text-right">Dossier</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/5 text-neutral-300">
+              <tbody className="divide-y divide-white/[0.05] text-neutral-300">
                 {loading ? (
                   <tr>
                     <td colSpan={7} className="py-16 text-center text-neutral-500">
                       <div className="flex flex-col items-center justify-center gap-2">
-                        <RefreshCw className="w-6 h-6 text-[#FF5500] animate-spin" />
-                        <span>Querying registered pilots...</span>
+                        <RefreshCw className="w-5 h-5 text-[#FF5500] animate-spin" />
+                        <span>Loading pilot registry...</span>
                       </div>
                     </td>
                   </tr>
@@ -342,12 +364,12 @@ function AdminDashboardContent() {
                   <tr>
                     <td colSpan={7} className="py-16 text-center text-neutral-500">
                       <div className="flex flex-col items-center justify-center gap-2">
-                        <Users className="w-8 h-8 text-neutral-600" />
-                        <p className="font-semibold text-neutral-300">No registered pilots found</p>
+                        <Users className="w-7 h-7 text-neutral-600" />
+                        <p className="font-semibold text-neutral-300">No pilots found</p>
                         <p className="text-[11px] text-neutral-500">
                           {hasActiveFilters
-                            ? "Try clearing your search filters to view all accounts."
-                            : "New pilot registrations will appear here automatically."}
+                            ? "Try clearing search or filter criteria."
+                            : "Registered accounts will appear here."}
                         </p>
                       </div>
                     </td>
@@ -355,99 +377,106 @@ function AdminDashboardContent() {
                 ) : (
                   users.map((pilot) => (
                     <tr key={pilot.uid} className="hover:bg-white/[0.02] transition-colors">
-                      {/* Name & Email */}
-                      <td className="py-3 px-4">
+                      <td className="py-3.5 px-4">
                         <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-neutral-300 font-bold shrink-0">
+                          <div className="w-8 h-8 rounded-lg bg-white/[0.05] border border-white/[0.08] flex items-center justify-center text-neutral-200 font-bold shrink-0">
                             {pilot.displayName?.charAt(0).toUpperCase() || "P"}
                           </div>
-                          <div>
-                            <p className="font-bold text-white text-xs">{pilot.displayName}</p>
-                            <p className="text-[11px] text-neutral-400">{pilot.email}</p>
+                          <div className="min-w-0">
+                            <p className="font-semibold text-white text-xs truncate">
+                              {pilot.displayName}
+                            </p>
+                            <div className="flex items-center gap-1.5 text-[11px] text-neutral-400">
+                              <span className="truncate">{pilot.email}</span>
+                              <button
+                                onClick={() => handleCopyUid(pilot.uid)}
+                                className="text-neutral-600 hover:text-white transition-colors cursor-pointer shrink-0"
+                                title={`Copy UID (${pilot.uid})`}
+                              >
+                                {copiedUid === pilot.uid ? (
+                                  <Check className="w-3 h-3 text-[#FF5500]" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                              </button>
+                            </div>
                           </div>
                         </div>
                       </td>
 
-                      {/* Firebase UID */}
-                      <td className="py-3 px-4 font-mono text-[11px] text-neutral-400">
-                        <div className="flex items-center gap-1.5">
-                          <span>{pilot.uid.length > 16 ? `${pilot.uid.slice(0, 14)}...` : pilot.uid}</span>
-                          <button
-                            onClick={() => handleCopyUid(pilot.uid)}
-                            className="p-1 text-neutral-500 hover:text-white transition-colors"
-                            title="Copy full Firebase UID"
-                          >
-                            {copiedUid === pilot.uid ? (
-                              <Check className="w-3 h-3 text-emerald-400" />
-                            ) : (
-                              <Copy className="w-3 h-3" />
-                            )}
-                          </button>
+                      <td className="py-3.5 px-4">
+                        <span className="px-2 py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[10px] font-semibold uppercase tracking-wider text-neutral-300">
+                          {formatProvider(pilot.providerIds)}
+                        </span>
+                      </td>
+
+                      <td className="py-3.5 px-4">
+                        <p className="text-xs font-semibold text-white capitalize">
+                          {pilot.lastSelectedDrone || "quadcopter"}
+                        </p>
+                        <p className="text-[11px] text-neutral-500">
+                          {pilot.configCount ?? 0} configs · {pilot.totalSimulations ?? 0} flights
+                        </p>
+                      </td>
+
+                      <td className="py-3.5 px-4 text-[11px] text-neutral-400">
+                        <div>
+                          {pilot.lastSignInTime
+                            ? new Date(pilot.lastSignInTime).toLocaleDateString("en-US", {
+                                month: "short",
+                                day: "numeric",
+                                year: "numeric",
+                              })
+                            : "Never"}
+                        </div>
+                        <div className="text-[10px] text-neutral-600">
+                          Joined{" "}
+                          {pilot.creationTime
+                            ? new Date(pilot.creationTime).toLocaleDateString("en-US", {
+                                month: "short",
+                                day: "numeric",
+                              })
+                            : "—"}
                         </div>
                       </td>
 
-                      {/* Account Created */}
-                      <td className="py-3 px-4 text-[11px] text-neutral-400">
-                        {pilot.creationTime
-                          ? new Date(pilot.creationTime).toLocaleDateString("en-US", {
-                              month: "short",
-                              day: "numeric",
-                              year: "numeric",
-                            })
-                          : "Unknown"}
-                      </td>
-
-                      {/* Last Active */}
-                      <td className="py-3 px-4 text-[11px] text-neutral-400">
-                        {pilot.lastSignInTime
-                          ? new Date(pilot.lastSignInTime).toLocaleDateString("en-US", {
-                              month: "short",
-                              day: "numeric",
-                              year: "numeric",
-                            })
-                          : "Never"}
-                      </td>
-
-                      {/* Verification Status */}
-                      <td className="py-3 px-4">
+                      <td className="py-3.5 px-4">
                         {pilot.emailVerified ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-emerald-950/60 border border-emerald-700/60 text-emerald-400">
-                            <ShieldCheck className="w-3 h-3" /> Verified
+                          <span className="inline-flex items-center px-2 py-0.5 rounded bg-white/[0.06] border border-white/[0.08] text-[10px] font-semibold uppercase tracking-wider text-neutral-200">
+                            Verified
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-950/60 border border-amber-700/60 text-amber-400">
-                            <ShieldAlert className="w-3 h-3" /> Unverified
+                          <span className="inline-flex items-center px-2 py-0.5 rounded bg-[#FF5500]/10 border border-[#FF5500]/30 text-[10px] font-semibold uppercase tracking-wider text-[#FF5500]">
+                            Pending
                           </span>
                         )}
                       </td>
 
-                      {/* Account Status */}
-                      <td className="py-3 px-4">
+                      <td className="py-3.5 px-4">
                         {pilot.disabled ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] text-red-400">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] text-red-400">
                             <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
                             Disabled
                           </span>
                         ) : pilot.isActive ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                            Active (7d)
+                          <span className="inline-flex items-center gap-1.5 text-[11px] text-neutral-200">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#FF5500]" />
+                            Active
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-[11px] text-neutral-500">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] text-neutral-500">
                             <span className="w-1.5 h-1.5 rounded-full bg-neutral-600" />
                             Dormant
                           </span>
                         )}
                       </td>
 
-                      {/* Action: Inspect */}
-                      <td className="py-3 px-4 text-right">
+                      <td className="py-3.5 px-4 text-right">
                         <Button
-                          variant="ghost"
+                          variant="secondary"
                           size="sm"
                           onClick={() => setSelectedUserUid(pilot.uid)}
-                          className="text-xs hover:bg-[#FF5500]/10 hover:text-[#FF5500] text-neutral-300"
+                          className="cursor-pointer"
                           leftIcon={<Eye className="w-3.5 h-3.5" />}
                         >
                           Inspect
@@ -460,17 +489,55 @@ function AdminDashboardContent() {
             </table>
           </div>
 
-          {/* Table Footer Count */}
-          <div className="px-4 py-3 border-t border-white/5 bg-[#121419] flex items-center justify-between text-xs text-neutral-500">
+          <div className="px-4 py-3 border-t border-white/[0.06] bg-[#12151b] flex items-center justify-between text-xs text-neutral-500">
             <span>
               Showing <strong className="text-white">{users.length}</strong> of{" "}
-              <strong className="text-white">{metrics.totalUsers}</strong> total registered accounts
+              <strong className="text-white">{metrics.totalUsers}</strong> pilots
             </span>
           </div>
         </div>
+
+        {/* Active Multiplayer Rooms Registry Overview */}
+        {rooms.length > 0 && (
+          <section className="bg-[#0d0f13] border border-white/[0.08] rounded-xl p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
+              <div className="flex items-center gap-2">
+                <Radio className="w-4 h-4 text-[#FF5500]" />
+                <h2 className="text-xs font-bold uppercase tracking-[0.15em] text-white">
+                  Persistent Multiplayer Rooms ({rooms.length})
+                </h2>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {rooms.map((room) => (
+                <div
+                  key={room.roomCode}
+                  className="p-3.5 rounded-lg bg-[#08090a] border border-white/[0.07] space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-white flex items-center gap-1.5 truncate">
+                      {room.isPrivate ? (
+                        <Lock className="w-3 h-3 text-[#FF5500] shrink-0" />
+                      ) : (
+                        <Globe className="w-3 h-3 text-neutral-400 shrink-0" />
+                      )}
+                      {room.sessionName}
+                    </span>
+                    <span className="text-[10px] font-mono text-[#FF5500] shrink-0">
+                      {room.roomCode}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-neutral-400">
+                    {room.participants?.length || 0} active pilots · {room.selectedMap} · {room.status}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       </main>
 
-      {/* User Detail Dossier Modal */}
       {selectedUserUid && (
         <AdminUserDetailModal
           uid={selectedUserUid}
@@ -480,4 +547,3 @@ function AdminDashboardContent() {
     </div>
   );
 }
-

@@ -52,10 +52,10 @@ export function LeftGlassPanel({
       <button 
         type="button"
         onClick={() => setIsOpen(true)}
-        className={`fixed top-[76px] left-5 z-30 flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl border backdrop-blur-2xl shadow-xl transition-all duration-300 select-none group cursor-pointer ${
+        className={`fixed top-[76px] left-3 sm:left-5 z-30 flex items-center gap-1.5 sm:gap-2.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-lg border backdrop-blur-xl shadow-lg transition-all duration-200 select-none group cursor-pointer ${
           isOpen
-            ? "opacity-0 pointer-events-none scale-75 -translate-x-4 invisible"
-            : "opacity-100 pointer-events-auto scale-100 translate-x-0 visible bg-gradient-to-r from-[#0d1320]/95 to-[#131a2b]/95 hover:from-[#131a2b] hover:to-[#1a233a] border-[#FF5500]/30 hover:border-[#FF5500] text-white hover:shadow-[0_0_22px_rgba(255,85,0,0.3)] hover:scale-105 active:scale-95"
+            ? "opacity-0 pointer-events-none scale-95 -translate-x-4 invisible"
+            : "opacity-100 pointer-events-auto scale-100 translate-x-0 visible bg-[#0d0f13]/92 hover:bg-[#14171d] border-white/[0.1] hover:border-[#FF5500]/60 text-white active:scale-95"
         }`}
         title="Toggle Aircraft Systems & Diagnostics"
         aria-label="Toggle Aircraft Systems"
@@ -73,16 +73,8 @@ export function LeftGlassPanel({
 
       </button>
 
-      {/* Backdrop (Click outside to dismiss drawer) */}
-      {isOpen && (
-        <div 
-          className="fixed inset-0 bg-black/60 backdrop-blur-[4px] z-40 transition-opacity animate-in fade-in duration-200" 
-          onClick={() => setIsOpen(false)}
-        />
-      )}
-
       {/* Sleek, Professional Aerospace Glassmorphism Drawer Card */}
-      <div className={`fixed top-[76px] bottom-5 left-5 w-[360px] sm:w-[380px] max-w-[calc(100vw-32px)] p-4 flex flex-col gap-3.5 z-50 bg-gradient-to-b from-[#111726]/98 via-[#0c101c]/98 to-[#06080f]/98 backdrop-blur-3xl border border-[#FF5500]/25 hover:border-[#FF5500]/40 rounded-3xl shadow-[0_24px_60px_rgba(0,0,0,0.9),0_0_25px_rgba(255,85,0,0.12)] text-white font-sans transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+      <div className={`fixed top-[76px] bottom-5 left-5 w-[350px] sm:w-[370px] max-w-[calc(100vw-32px)] p-4 flex flex-col gap-3.5 z-50 bg-[#0d0f13]/96 backdrop-blur-2xl border border-white/[0.1] rounded-xl shadow-2xl text-white font-sans transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
         isOpen ? "translate-x-0 opacity-100 pointer-events-auto" : "-translate-x-[120%] opacity-0 pointer-events-none"
       }`}>
         
@@ -281,23 +273,26 @@ export function LeftGlassPanel({
                   
                   let outputColorClass = 'text-neutral-500';
                   let barColorClass = 'bg-neutral-600';
+                  let diffTag = '';
                   if (telemetry.isArmed && liveOutput > 0.05) {
-                    if (liveOutput > avgMotorOutput + 0.01) {
-                      outputColorClass = 'text-amber-400';
-                      barColorClass = 'bg-amber-500';
-                    } else if (liveOutput < avgMotorOutput - 0.01) {
-                      outputColorClass = 'text-rose-400';
-                      barColorClass = 'bg-rose-500';
+                    if (liveOutput > avgMotorOutput + 0.015) {
+                      outputColorClass = 'text-[#FF5500]';
+                      barColorClass = 'bg-[#FF5500]';
+                      diffTag = '▲';
+                    } else if (liveOutput < avgMotorOutput - 0.015) {
+                      outputColorClass = 'text-neutral-400';
+                      barColorClass = 'bg-neutral-400';
+                      diffTag = '▼';
                     } else {
-                      outputColorClass = 'text-emerald-400';
-                      barColorClass = 'bg-emerald-500';
+                      outputColorClass = 'text-white';
+                      barColorClass = 'bg-white/80';
                     }
                   }
                   return (
-                    <div key={i} className="bg-gradient-to-b from-[#151c2e]/85 to-[#0e1423]/95 rounded-2xl p-3 border border-white/12 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                    <div key={i} className="bg-[#08090a] rounded-xl p-3 border border-white/[0.08]">
                       <div className="flex justify-between text-xs font-mono font-bold mb-1">
                         <span className="text-white uppercase">M{i + 1}</span>
-                        <span className={outputColorClass}>{outputPct}%</span>
+                        <span className={outputColorClass}>{diffTag} {outputPct}%</span>
                       </div>
                       <div className="w-full h-1.5 bg-black/50 rounded-full overflow-hidden mb-2">
                         <div
@@ -335,7 +330,7 @@ export function LeftGlassPanel({
               window.location.href = url.toString();
             }
           }}
-          className="w-full shrink-0 flex items-center justify-center gap-2 py-2.5 rounded-xl bg-gradient-to-r from-[#FF5500]/15 via-amber-500/15 to-[#FF5500]/15 hover:from-[#FF5500] hover:to-amber-500 border border-[#FF5500]/30 hover:border-[#FF5500] text-xs font-mono font-bold text-amber-300 hover:text-black shadow-lg hover:shadow-[0_0_20px_rgba(255,85,0,0.35)] uppercase tracking-wider transition-all cursor-pointer mt-auto active:scale-95"
+          className="w-full shrink-0 flex items-center justify-center gap-2 py-2.5 rounded-lg bg-[#FF5500] hover:bg-[#e04b00] text-white text-xs font-semibold uppercase tracking-wider transition-all cursor-pointer mt-auto active:scale-95"
         >
           <RotateCcw className="w-4 h-4" />
           <span>Reset Drone</span>
@@ -384,10 +379,10 @@ export function RightGlassPanel({
       <button 
         type="button"
         onClick={() => setIsOpen(true)}
-        className={`fixed top-[76px] right-5 z-30 flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl border backdrop-blur-2xl shadow-xl transition-all duration-300 select-none group cursor-pointer ${
+        className={`fixed top-[76px] right-3 sm:right-5 z-30 flex items-center gap-1.5 sm:gap-2.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-lg border backdrop-blur-xl shadow-lg transition-all duration-200 select-none group cursor-pointer ${
           isOpen
-            ? "opacity-0 pointer-events-none scale-75 translate-x-4 invisible"
-            : "opacity-100 pointer-events-auto scale-100 translate-x-0 visible bg-gradient-to-r from-[#0d1320]/95 to-[#131a2b]/95 hover:from-[#131a2b] hover:to-[#1a233a] border-cyan-500/30 hover:border-cyan-400 text-white hover:shadow-[0_0_22px_rgba(6,182,212,0.3)] hover:scale-105 active:scale-95"
+            ? "opacity-0 pointer-events-none scale-95 translate-x-4 invisible"
+            : "opacity-100 pointer-events-auto scale-100 translate-x-0 visible bg-[#0d0f13]/92 hover:bg-[#14171d] border-white/[0.1] hover:border-[#FF5500]/60 text-white active:scale-95"
         }`}
         title="Toggle Weather Environment & Island Minimap"
         aria-label="Toggle Environment Panel"
@@ -396,36 +391,28 @@ export function RightGlassPanel({
           Weather & Radar
         </span>
         <div className="flex items-center gap-1.5">
-          <CloudSun className="w-4 h-4 text-cyan-400 group-hover:scale-110 transition-transform" />
-          <Menu className="w-4 h-4 text-white group-hover:text-cyan-400 transition-colors" />
+          <CloudSun className="w-4 h-4 text-[#FF5500] group-hover:scale-110 transition-transform" />
+          <Menu className="w-4 h-4 text-white group-hover:text-[#FF5500] transition-colors" />
         </div>
       </button>
 
-      {/* Backdrop (Click outside to dismiss drawer) */}
-      {isOpen && (
-        <div 
-          className="fixed inset-0 bg-black/60 backdrop-blur-[4px] z-40 transition-opacity animate-in fade-in duration-200" 
-          onClick={() => setIsOpen(false)}
-        />
-      )}
-
       {/* Sleek, Professional Aerospace Glassmorphism Drawer Card */}
-      <div className={`fixed top-[76px] bottom-5 right-5 w-[360px] sm:w-[380px] max-w-[calc(100vw-32px)] p-4 flex flex-col gap-3.5 z-50 bg-gradient-to-b from-[#0e1424]/98 via-[#0a0f1b]/98 to-[#060911]/98 backdrop-blur-3xl border border-cyan-500/25 hover:border-cyan-500/40 rounded-3xl shadow-[0_24px_60px_rgba(0,0,0,0.9),0_0_25px_rgba(6,182,212,0.12)] text-white font-sans transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+      <div className={`fixed top-[76px] bottom-5 right-5 w-[350px] sm:w-[370px] max-w-[calc(100vw-32px)] p-4 flex flex-col gap-3.5 z-50 bg-[#0d0f13]/96 backdrop-blur-2xl border border-white/[0.1] rounded-xl shadow-2xl text-white font-sans transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
         isOpen ? "translate-x-0 opacity-100 pointer-events-auto" : "translate-x-[120%] opacity-0 pointer-events-none"
       }`}>
         
         {/* Header & Close */}
         <div className="flex items-center justify-between pb-3 border-b border-white/10 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-cyan-500/20 border border-cyan-400/50 flex items-center justify-center shrink-0 shadow-[0_0_15px_rgba(6,182,212,0.3)]">
-              <CloudSun className="w-5 h-5 text-cyan-300" />
+            <div className="w-10 h-10 rounded-xl bg-[#FF5500]/15 border border-[#FF5500]/40 flex items-center justify-center shrink-0">
+              <CloudSun className="w-5 h-5 text-[#FF5500]" />
             </div>
             <div className="min-w-0">
               <h2 className="font-mono font-black text-sm tracking-wider uppercase text-white truncate leading-tight flex items-center gap-2">
                 Environment
-                <span className="inline-block w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+                <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#FF5500]" />
               </h2>
-              <p className="text-xs text-cyan-200/70 font-mono font-semibold tracking-wider uppercase">Atmospheric Digital Twin</p>
+              <p className="text-[11px] text-slate-400 font-mono font-semibold tracking-wider uppercase">Atmospheric Digital Twin</p>
             </div>
           </div>
           <button 
@@ -580,9 +567,9 @@ export function RightGlassPanel({
         {/* Reset Environment Button */}
         <button 
           onClick={onResetEnvironment} 
-          className="w-full shrink-0 flex items-center justify-center gap-2 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500/15 via-blue-500/15 to-cyan-500/15 hover:from-cyan-500 hover:to-blue-500 border border-cyan-500/30 hover:border-cyan-400 text-xs font-mono font-bold text-cyan-300 hover:text-black shadow-lg hover:shadow-[0_0_20px_rgba(6,182,212,0.35)] uppercase tracking-wider transition-all cursor-pointer mt-auto active:scale-95"
+          className="w-full shrink-0 flex items-center justify-center gap-2 py-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-semibold text-white uppercase tracking-wider transition-all cursor-pointer mt-auto active:scale-95"
         >
-          <RotateCcw className="w-4 h-4" />
+          <RotateCcw className="w-4 h-4 text-[#FF5500]" />
           <span>Reset Atmosphere</span>
         </button>
 

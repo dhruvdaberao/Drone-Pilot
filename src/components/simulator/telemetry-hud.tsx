@@ -333,6 +333,9 @@ interface TelemetryHUDProps {
   environment?: EnvironmentState;
   remotePlayers?: RemotePlayerState[];
   callsign?: string;
+  regionId?: string;
+  roomCode?: string | null;
+  roomName?: string | null;
   activeWaypoint?: NavigationWaypoint | null;
   onTeleportBase?: (base: FastTravelBase) => void;
   autoMoveLocked?: string;
@@ -365,6 +368,9 @@ export function TelemetryHUD({
   environment,
   remotePlayers,
   callsign,
+  regionId,
+  roomCode,
+  roomName,
   activeWaypoint,
   onTeleportBase,
   autoMoveLocked,
@@ -426,7 +432,16 @@ export function TelemetryHUD({
 
   return (
     <div className="absolute inset-0 pointer-events-none z-20 select-none flex flex-col p-3 sm:p-5 font-mono text-neutral-900">
-      {/* Top Bar removed in favor of Left/Right Glass Panels */}
+      {(roomCode || (remotePlayers && remotePlayers.length > 0)) && (
+        <MultiplayerRosterWidget
+          players={remotePlayers || []}
+          myCallsign={callsign || "YOU"}
+          myDroneName={droneName}
+          myRegionId={regionId}
+          roomCode={roomCode}
+          roomName={roomName}
+        />
+      )}
 
       {/* ---------------------------------------------------- */}
       {/* ALTITUDE RESTRICTION & SURFACE CONTACT POPUP NOTICES  */}

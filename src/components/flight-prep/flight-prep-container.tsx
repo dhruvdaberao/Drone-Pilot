@@ -39,9 +39,9 @@ export function FlightPrepContainer() {
 
   const handleBack = () => {
     if (activeCategory) {
-      router.push(`/configure?drone=${activeCategory}`);
+      router.push(`/mode?drone=${activeCategory}`);
     } else {
-      router.push("/dashboard");
+      router.push("/mode");
     }
   };
 
@@ -63,9 +63,11 @@ export function FlightPrepContainer() {
           <span className="shrink-0 text-neutral-700">/</span>
           <span className="shrink-0 text-white">02 CONFIGURE</span>
           <span className="shrink-0 text-neutral-700">/</span>
-          <span className="text-[#FF5500] shrink-0">03 ENVIRONMENT</span>
+          <span className="shrink-0 text-white">03 MODE</span>
           <span className="shrink-0 text-neutral-700">/</span>
-          <span className="shrink-0 text-neutral-500">04 FLIGHT</span>
+          <span className="text-[#FF5500] shrink-0">04 ENVIRONMENT</span>
+          <span className="shrink-0 text-neutral-700">/</span>
+          <span className="shrink-0 text-neutral-500">05 FLIGHT</span>
         </div>
       </div>
 
@@ -148,7 +150,7 @@ export function FlightPrepContainer() {
             className="w-full sm:w-auto"
             leftIcon={<ArrowLeft className="w-4 h-4" />}
           >
-            BACK TO CONFIGURATION
+            BACK TO FLIGHT MODE
           </Button>
           
           <Button

@@ -192,6 +192,17 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
 
   const spawnConfigRef = useRef<SpawnConfiguration>(initialSpawn);
 
+  const { roomCode, roomName } = React.useMemo(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      return {
+        roomCode: params.get("room")?.toUpperCase() || null,
+        roomName: params.get("roomName") || null,
+      };
+    }
+    return { roomCode: null, roomName: null };
+  }, []);
+
   // Audio Refs
   const audioManagerRef = useRef<AudioManager | null>(null);
   const droneAudioRef = useRef<DroneAudio | null>(null);
@@ -263,14 +274,8 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
     activeWaypointRef.current = wp;
   };
   const [isEnvironmentOpen, setIsEnvironmentOpen] = useState(false);
-  // Flight Coach only opens automatically for first-time pilots
-  const [isTutorialOpen, setIsTutorialOpen] = useState(() => {
-    if (typeof window !== "undefined") {
-      const hasCompleted = localStorage.getItem("drone_pilot_flight_coach_completed");
-      return !hasCompleted;
-    }
-    return false;
-  });
+  // Flight Coach only opens when explicitly toggled by user
+  const [isTutorialOpen, setIsTutorialOpen] = useState(false);
   const [isAnalysisOpen, setIsAnalysisOpen] = useState(false);
   const [isReplayOpen, setIsReplayOpen] = useState(false);
   const [isDebugOpen, setIsDebugOpen] = useState(() => {
@@ -890,10 +895,12 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
       preserveDrawingBuffer: false,
     });
     renderer.setSize(width, height, false);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
     renderer.domElement.style.width = "100%";
     renderer.domElement.style.height = "100%";
     renderer.domElement.style.display = "block";
@@ -946,7 +953,7 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
       },
       roomParam
     );
-    mpClient.setAirframeType(dtConfig.airframe.frameType || droneDef.type);
+    mpClient.setAirframeType(dtConfig.airframe.frameType || droneDef.type, dtConfig.identity.name || selectedDrone.name);
     mpClient.connect();
     multiplayerClientRef.current = mpClient;
 
@@ -986,10 +993,17 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
     physics.setSensorHealth(initSensors);
     setSensorHealth(initSensors);
 
+    const mpOffset = roomCode
+      ? mpClient.allocateSpawnOffset(spawnConfig.position.x, spawnConfig.position.z)
+      : { x: spawnConfig.position.x, z: spawnConfig.position.z };
+
+    const actualGroundY = worldScene.getGroundElevation(mpOffset.x, mpOffset.z);
+    const safeSpawnY = Math.max(spawnConfig.position.y, actualGroundY + 1.5);
+
     physics.reset(
-      spawnConfig.position.x,
-      spawnConfig.position.y,
-      spawnConfig.position.z,
+      mpOffset.x,
+      safeSpawnY,
+      mpOffset.z,
       spawnConfig.rotation.yaw
     );
     physicsEngineRef.current = physics;
@@ -1092,7 +1106,8 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
     // 12. ANIMATION & SIMULATION LOOP
     let animationId: number;
     const clock = new THREE.Clock();
-    let telemetryThrottleTimer = 0; let coachEvalTimer = 0;
+    let telemetryThrottleTimer = 0; let coachEvalTimer = 0; let slowUiTimer = 0;
+    const droneWorldPos = new THREE.Vector3();
     let framesCount = 0;
     let fpsTimer = 0;
 
@@ -1135,8 +1150,8 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
       // Generate baseline telemetry for state estimation
       let curTelemetry = physics.generateTelemetry();
 
-      // Phase E: Vision Inference & Guarded Landing Assist Integration
-      if (inferenceEngineRef.current) {
+      // Phase E: Vision Inference & Guarded Landing Assist Integration (only when active)
+      if (inferenceEngineRef.current && isLandingAssistEnabledRef.current) {
         const detection = inferenceEngineRef.current.processFrame(
           scene,
           { x: physics.posX, y: physics.posY, z: physics.posZ },
@@ -1154,21 +1169,17 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
           dt
         );
 
-        // Only apply AI guidance if pilot explicitly opted in
-        if (isLandingAssistEnabledRef.current) {
-          if (!landingAssistControllerRef.current.getIsEnabled()) {
-            // FSM disengaged (e.g. manual pilot stick override or go-around completion)
-            isLandingAssistEnabledRef.current = false;
-            setIsLandingAssistEnabled(false);
-          } else {
-            input.pitch = assistedInput.pitch;
-            input.roll = assistedInput.roll;
-            input.throttle = assistedInput.throttle;
-            input.hoverHold = assistedInput.hoverHold;
-          }
-          if (landingAssistControllerRef.current.getState() === "COMPLETE") {
-            physics.isArmed = false;
-          }
+        if (!landingAssistControllerRef.current.getIsEnabled()) {
+          isLandingAssistEnabledRef.current = false;
+          setIsLandingAssistEnabled(false);
+        } else {
+          input.pitch = assistedInput.pitch;
+          input.roll = assistedInput.roll;
+          input.throttle = assistedInput.throttle;
+          input.hoverHold = assistedInput.hoverHold;
+        }
+        if (landingAssistControllerRef.current.getState() === "COMPLETE") {
+          physics.isArmed = false;
         }
       }
 
@@ -1291,7 +1302,7 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
       }
 
       // Update World Animations (Waves, Windsock, Beacon strobes, traffic, grass wind, downwash)
-      const droneWorldPos = new THREE.Vector3(
+      droneWorldPos.set(
         curTelemetry.position.x,
         curTelemetry.position.y,
         curTelemetry.position.z
@@ -1311,11 +1322,11 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
       mpClient.sendTelemetry(curTelemetry, dt);
 
       // Sync React Telemetry State at ~20Hz to keep UI responsive and light
-      telemetryThrottleTimer += dt; coachEvalTimer += dt;
+      telemetryThrottleTimer += dt; coachEvalTimer += dt; slowUiTimer += dt;
       if (telemetryThrottleTimer >= 0.05) {
         telemetryThrottleTimer = 0;
         setTelemetry({ ...curTelemetry });
-        if (inferenceEngineRef.current) {
+        if (inferenceEngineRef.current && isLandingAssistEnabledRef.current) {
           const det = inferenceEngineRef.current.getLatestResult();
           setVisionDetection({ ...det });
           const assistStat = landingAssistControllerRef.current.getStatus(curTelemetry, det);
@@ -1330,17 +1341,20 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
             };
           }
         }
-        setClockSnapshot(simClockRef.current.getSnapshot());
-        if (simulationAdapterRef.current) {
-          setAdapterStatus(simulationAdapterRef.current.getStatus());
-        }
-        if (isDebugOpen) {
-          setPhysicsDebug(physics.getDebugTelemetry());
-        }
-        if (activeDtRef.current) {
-          setDigitalTwinRuntime(
-            buildRuntimeStateFromTelemetry(activeDtRef.current, curTelemetry, physics.motorOutputs)
-          );
+        if (slowUiTimer >= 0.25) {
+          slowUiTimer = 0;
+          setClockSnapshot(simClockRef.current.getSnapshot());
+          if (simulationAdapterRef.current) {
+            setAdapterStatus(simulationAdapterRef.current.getStatus());
+          }
+          if (isDebugOpen) {
+            setPhysicsDebug(physics.getDebugTelemetry());
+          }
+          if (activeDtRef.current) {
+            setDigitalTwinRuntime(
+              buildRuntimeStateFromTelemetry(activeDtRef.current, curTelemetry, physics.motorOutputs)
+            );
+          }
         }
 
         // Phase 8: Flight Coach Observation & Evaluation (Throttled to 10Hz)
@@ -1461,20 +1475,7 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
         {/* Loading Screen Overlay */}
         {isLoading && <SimulationLoadingScreen onReady={handleLoadingReady} />}
 
-        {/* Tactical Dropzone Deployment Briefing Banner */}
-        {!isLoading && showDropBriefing && (
-          <div className="absolute top-4 left-1/2 -translate-x-1/2 z-30 pointer-events-none animate-in fade-in slide-in-from-top-2 duration-300">
-            <div className="bg-black/70 backdrop-blur-md text-white/80 border border-white/10 px-4 py-2 rounded-full shadow-lg flex items-center gap-3 font-mono select-none">
-              <div className="w-2 h-2 rounded-full bg-[#FF5500] animate-ping shrink-0" />
-              <div className="text-[11px] tracking-widest">
-                <span className="text-[#FF5500] font-black uppercase">SPAWN: </span>
-                <span className="font-bold text-white/80">
-                  {HELIPADS[initialSpawn.helipadId]?.name || "Island Helipad"}
-                </span>
-              </div>
-            </div>
-          </div>
-        )}
+        {/* Tactical Dropzone Deployment Briefing Banner disabled for clean HUD */}
 
         {/* Phase E: Vision Precision Landing Diagnostic HUD Overlay */}
         {!isLoading && (
@@ -1510,6 +1511,9 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
           environment={envState}
           remotePlayers={remotePlayers}
           callsign={callsign}
+          regionId={initialSpawn.regionId}
+          roomCode={roomCode}
+          roomName={roomName}
           activeWaypoint={activeWaypoint}
           onTeleportBase={handleTeleportBase}
           autoMoveLocked={autoMoveLocked}
@@ -1573,6 +1577,11 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
         droneName={selectedDrone.name}
         activeWaypoint={activeWaypoint}
         onSelectWaypoint={setActiveWaypoint}
+        remotePlayers={remotePlayers}
+        callsign={callsign}
+        regionId={initialSpawn.regionId}
+        roomCode={roomCode}
+        roomName={roomName}
       />
 
       {/* Tactical Crash Notification & In-Place Revive HUD */}
@@ -1633,6 +1642,7 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
             onToggleScenarios={() => setIsScenarioModalOpen(true)}
             onExit={handleManualDebrief}
             onToggleRtl={handleToggleRtl}
+            remotePlayers={remotePlayers}
           />
 
       {/* Real-Time Flight Coach Instrumentation */}

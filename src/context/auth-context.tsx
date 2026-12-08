@@ -68,6 +68,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             photoURL: firebaseUser.photoURL,
             emailVerified: firebaseUser.emailVerified,
           });
+          // Sync authenticated pilot metadata to server registry for Admin Deck
+          firebaseUser
+            .getIdToken()
+            .then((token) =>
+              fetch("/api/pilots/sync", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({}),
+              }).catch(() => {})
+            )
+            .catch(() => {});
         } else {
           setUser(null);
         }

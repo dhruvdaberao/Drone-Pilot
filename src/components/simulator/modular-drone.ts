@@ -132,7 +132,7 @@ export class ModularDrone {
     });
     this.nameTagSprite = new THREE.Sprite(spriteMat);
     this.nameTagSprite.position.set(0, 0.65, 0);
-    this.nameTagSprite.scale.set(0.65, 0.13, 1);
+    this.nameTagSprite.scale.set(0.85, 0.17, 1);
     this.group.add(this.nameTagSprite);
   }
 

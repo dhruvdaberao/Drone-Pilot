@@ -1,7 +1,7 @@
 // ==========================================================
 // DRONE PILOT — MULTIPLAYER SESSION COORDINATOR (PHASE 5)
-// PUBG-inspired server-authoritative / room-coordinated sessions:
-// Room creation, 6-char codes, drone & map selection,
+// Persistent public & password-protected private rooms:
+// Room creation by name/code, per-pilot location & drone selection,
 // readiness tracking, isolated aircraft state, and anti-cross-control.
 // ==========================================================
 
@@ -24,6 +24,7 @@ export interface SessionMember {
   callsign: string;
   droneModelId: string;
   droneCategory: DroneCategory;
+  selectedRegion?: string;
   isReady: boolean;
   isHost: boolean;
   connectionStatus: "CONNECTED" | "DISCONNECTED";
@@ -36,6 +37,10 @@ export interface MultiplayerLobbySession {
   hostUserId: string;
   sessionName: string;
   selectedMap: string;
+  isPrivate?: boolean;
+  password?: string;
+  hasPassword?: boolean;
+  isPersistent?: boolean;
   status: SessionStateStatus;
   createdAt: number;
   maxParticipants: number;
@@ -50,6 +55,7 @@ export const MULTIPLAYER_MAPS = [
   { id: "industrial", name: "Nhava Sheva Cargo Port (JNPT)", category: "Industrial" },
   { id: "mountain", name: "Sahyadri Western Ghats Range", category: "Highlands" },
   { id: "forest", name: "Dandeli Reserve Forest", category: "Nature" },
+  { id: "river", name: "Kaveri River Gorge", category: "Canyon" },
 ];
 
 function getStorage(): Storage | null {
@@ -94,29 +100,82 @@ function generateRoomCode(): string {
   return code;
 }
 
+function findRoomKey(
+  sessions: Record<string, MultiplayerLobbySession>,
+  codeOrName: string
+): string | null {
+  const raw = (codeOrName || "").trim();
+  if (!raw) return null;
+
+  const upper = raw.toUpperCase();
+  if (sessions[upper]) return upper;
+
+  const lower = raw.toLowerCase();
+  for (const [key, sess] of Object.entries(sessions)) {
+    if (sess.sessionName?.trim().toLowerCase() === lower) {
+      return key;
+    }
+  }
+  return null;
+}
+
+export function listAllLobbySessions(): MultiplayerLobbySession[] {
+  const all = getActiveSessions();
+  return Object.values(all).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+export function upsertLocalCachedSession(session: MultiplayerLobbySession): void {
+  const all = getActiveSessions();
+  all[session.roomCode] = session;
+  saveActiveSessions(all);
+}
+
 /**
- * Creates a new multiplayer session lobby.
+ * Creates a new persistent multiplayer room (Public or Password-Protected Private).
  */
 export function createLobbySession(
   hostUserId: string,
   hostCallsign: string,
   droneModelId = "aero-trainer-x4",
   selectedMap = "coast",
-  sessionName?: string
+  sessionName?: string,
+  options?: { isPrivate?: boolean; password?: string }
 ): { success: boolean; session?: MultiplayerLobbySession; error?: string } {
   if (!hostUserId) {
     return { success: false, error: "Authenticated pilot ID required." };
   }
 
+  const isPrivate = Boolean(options?.isPrivate);
+  const password = (options?.password || "").trim();
+  if (isPrivate && !password) {
+    return { success: false, error: "Please provide a password for your private room." };
+  }
+
   const droneDef = getDroneById(droneModelId) || DRONES[0];
   const roomCode = generateRoomCode();
-  const sessionId = "sess_" + Math.random().toString(36).substring(2, 9) + "_" + Date.now().toString(36);
+  const sessionId =
+    "sess_" + Math.random().toString(36).substring(2, 9) + "_" + Date.now().toString(36);
+
+  const cleanName = (sessionName || "").trim() || `Airspace Room ${roomCode}`;
+  const all = getActiveSessions();
+
+  // Prevent duplicate room names when creating by name
+  const duplicate = Object.values(all).find(
+    (s) => s.sessionName?.trim().toLowerCase() === cleanName.toLowerCase()
+  );
+  if (duplicate) {
+    return {
+      success: false,
+      error: `A room named "${cleanName}" already exists. Choose another name or join it directly.`,
+    };
+  }
 
   const hostMember: SessionMember = {
     userId: hostUserId,
     callsign: hostCallsign || "COMMANDER-" + Math.floor(10 + Math.random() * 90),
     droneModelId: droneDef.id,
     droneCategory: droneDef.platformId as DroneCategory,
+    selectedRegion: selectedMap,
     isReady: true,
     isHost: true,
     connectionStatus: "CONNECTED",
@@ -127,8 +186,11 @@ export function createLobbySession(
     roomCode,
     sessionId,
     hostUserId,
-    sessionName: sessionName || `Airspace Room ${roomCode}`,
+    sessionName: cleanName,
     selectedMap,
+    isPrivate,
+    ...(isPrivate ? { password, hasPassword: true } : { hasPassword: false }),
+    isPersistent: true,
     status: "LOBBY",
     createdAt: Date.now(),
     maxParticipants: 8,
@@ -136,7 +198,6 @@ export function createLobbySession(
     telemetryFeed: {},
   };
 
-  const all = getActiveSessions();
   all[roomCode] = newSession;
   saveActiveSessions(all);
 
@@ -144,43 +205,53 @@ export function createLobbySession(
 }
 
 /**
- * Retrieves a session by room code.
+ * Retrieves a session by room code or room name.
  */
-export function getSessionByCode(roomCode: string): MultiplayerLobbySession | null {
+export function getSessionByCode(roomCodeOrName: string): MultiplayerLobbySession | null {
   const all = getActiveSessions();
-  const cleanCode = roomCode.trim().toUpperCase();
-  return all[cleanCode] || null;
+  const key = findRoomKey(all, roomCodeOrName);
+  return key ? all[key] : null;
 }
 
 /**
- * Joins an existing multiplayer lobby using a room code.
+ * Joins an existing persistent multiplayer room using Room Code or Room Name (plus password if private).
  */
 export function joinLobbySession(
-  roomCode: string,
+  roomCodeOrName: string,
   userId: string,
   callsign: string,
-  droneModelId = "aero-trainer-x4"
+  droneModelId = "aero-trainer-x4",
+  password?: string,
+  selectedRegion?: string
 ): { success: boolean; session?: MultiplayerLobbySession; error?: string } {
-  const cleanCode = roomCode.trim().toUpperCase();
   const all = getActiveSessions();
-  const session = all[cleanCode];
+  const key = findRoomKey(all, roomCodeOrName);
 
-  if (!session) {
-    return { success: false, error: `Flight session room code '${cleanCode}' was not found.` };
+  if (!key) {
+    return {
+      success: false,
+      error: `Flight session room code '${roomCodeOrName.trim().toUpperCase()}' was not found.`,
+    };
   }
 
-  // 1. If user is an existing registered member of this room, handle reconnection immediately
+  const session = all[key];
   const existingIdx = session.participants.findIndex((p) => p.userId === userId);
+
+  // Enforce private room password for new entrants
+  if (session.isPrivate && existingIdx === -1) {
+    if ((password || "").trim() !== (session.password || "").trim()) {
+      return { success: false, error: "Incorrect password for this private room." };
+    }
+  }
+
   if (existingIdx !== -1) {
     session.participants[existingIdx].connectionStatus = "CONNECTED";
     session.participants[existingIdx].lastPing = Date.now();
+    if (selectedRegion) {
+      session.participants[existingIdx].selectedRegion = selectedRegion;
+    }
     saveActiveSessions(all);
     return { success: true, session };
-  }
-
-  // 2. New pilot entry checks
-  if (session.status !== "LOBBY" && session.status !== "BRIEFING") {
-    return { success: false, error: "Cannot join: Flight session is already airborne or completed." };
   }
 
   if (session.participants.length >= session.maxParticipants) {
@@ -194,6 +265,7 @@ export function joinLobbySession(
     callsign: callsign || "PILOT-" + Math.floor(10 + Math.random() * 90),
     droneModelId: droneDef.id,
     droneCategory: droneDef.platformId as DroneCategory,
+    selectedRegion: selectedRegion || session.selectedMap,
     isReady: false,
     isHost: false,
     connectionStatus: "CONNECTED",
@@ -214,10 +286,10 @@ export function selectSessionDrone(
   userId: string,
   droneModelId: string
 ): { success: boolean; session?: MultiplayerLobbySession; error?: string } {
-  const cleanCode = roomCode.trim().toUpperCase();
   const all = getActiveSessions();
-  const session = all[cleanCode];
-  if (!session) return { success: false, error: "Session not found." };
+  const key = findRoomKey(all, roomCode);
+  if (!key) return { success: false, error: "Session not found." };
+  const session = all[key];
 
   const member = session.participants.find((p) => p.userId === userId);
   if (!member) return { success: false, error: "Pilot is not a participant in this session." };
@@ -234,6 +306,32 @@ export function selectSessionDrone(
 }
 
 /**
+ * Updates a participant's personal starting dropzone/location inside the room.
+ */
+export function selectSessionMemberRegion(
+  roomCode: string,
+  userId: string,
+  regionId: string
+): { success: boolean; session?: MultiplayerLobbySession; error?: string } {
+  const all = getActiveSessions();
+  const key = findRoomKey(all, roomCode);
+  if (!key) return { success: false, error: "Session not found." };
+  const session = all[key];
+
+  const member = session.participants.find((p) => p.userId === userId);
+  if (!member) return { success: false, error: "Participant not found." };
+
+  const mapDef = MULTIPLAYER_MAPS.find((m) => m.id === regionId);
+  if (!mapDef) return { success: false, error: "Invalid region identifier." };
+
+  member.selectedRegion = regionId;
+  member.lastPing = Date.now();
+  saveActiveSessions(all);
+
+  return { success: true, session };
+}
+
+/**
  * Toggles a participant's ready state.
  */
 export function toggleMemberReady(
@@ -241,10 +339,10 @@ export function toggleMemberReady(
   userId: string,
   isReady?: boolean
 ): { success: boolean; session?: MultiplayerLobbySession; error?: string } {
-  const cleanCode = roomCode.trim().toUpperCase();
   const all = getActiveSessions();
-  const session = all[cleanCode];
-  if (!session) return { success: false, error: "Session not found." };
+  const key = findRoomKey(all, roomCode);
+  if (!key) return { success: false, error: "Session not found." };
+  const session = all[key];
 
   const member = session.participants.find((p) => p.userId === userId);
   if (!member) return { success: false, error: "Participant not found." };
@@ -257,20 +355,23 @@ export function toggleMemberReady(
 }
 
 /**
- * Selects a simulation map for the session (Host-only permission).
+ * Selects a default simulation map for the session (Host-only permission).
  */
 export function selectSessionMap(
   roomCode: string,
   hostUserId: string,
   mapId: string
 ): { success: boolean; session?: MultiplayerLobbySession; error?: string } {
-  const cleanCode = roomCode.trim().toUpperCase();
   const all = getActiveSessions();
-  const session = all[cleanCode];
-  if (!session) return { success: false, error: "Session not found." };
+  const key = findRoomKey(all, roomCode);
+  if (!key) return { success: false, error: "Session not found." };
+  const session = all[key];
 
   if (session.hostUserId !== hostUserId) {
-    return { success: false, error: "Permission denied: Only the room host can select the flight map." };
+    return {
+      success: false,
+      error: "Permission denied: Only the room host can select the flight map.",
+    };
   }
 
   const mapDef = MULTIPLAYER_MAPS.find((m) => m.id === mapId);
@@ -289,16 +390,15 @@ export function startLobbySession(
   roomCode: string,
   hostUserId: string
 ): { success: boolean; session?: MultiplayerLobbySession; error?: string } {
-  const cleanCode = roomCode.trim().toUpperCase();
   const all = getActiveSessions();
-  const session = all[cleanCode];
-  if (!session) return { success: false, error: "Session not found." };
+  const key = findRoomKey(all, roomCode);
+  if (!key) return { success: false, error: "Session not found." };
+  const session = all[key];
 
   if (session.hostUserId !== hostUserId) {
     return { success: false, error: "Only the session host can launch the flight session." };
   }
 
-  // Verify all non-host pilots are ready
   const unready = session.participants.filter((p) => !p.isReady);
   if (unready.length > 0) {
     return {
@@ -314,27 +414,27 @@ export function startLobbySession(
 }
 
 /**
- * Leaves a session. If the host leaves, transfers host authority or closes empty room.
+ * Leaves a session. Rooms remain permanently registered even when empty.
+ * If the host leaves while other pilots remain, host transfers to next pilot.
  */
 export function leaveLobbySession(
   roomCode: string,
   userId: string
 ): { success: boolean; remainingCount: number; session?: MultiplayerLobbySession } {
-  const cleanCode = roomCode.trim().toUpperCase();
   const all = getActiveSessions();
-  const session = all[cleanCode];
-  if (!session) return { success: true, remainingCount: 0 };
+  const key = findRoomKey(all, roomCode);
+  if (!key) return { success: true, remainingCount: 0 };
+  const session = all[key];
 
   session.participants = session.participants.filter((p) => p.userId !== userId);
   delete session.telemetryFeed[userId];
 
   if (session.participants.length === 0) {
-    delete all[cleanCode];
+    session.status = "LOBBY";
     saveActiveSessions(all);
-    return { success: true, remainingCount: 0 };
+    return { success: true, remainingCount: 0, session };
   }
 
-  // If host left, assign host to first remaining participant
   if (session.hostUserId === userId) {
     session.hostUserId = session.participants[0].userId;
     session.participants[0].isHost = true;
@@ -348,14 +448,11 @@ export function leaveLobbySession(
 /**
  * Disconnects a user gracefully from active telemetry without corrupting the remaining session.
  */
-export function handleParticipantDisconnect(
-  roomCode: string,
-  userId: string
-): void {
-  const cleanCode = roomCode.trim().toUpperCase();
+export function handleParticipantDisconnect(roomCode: string, userId: string): void {
   const all = getActiveSessions();
-  const session = all[cleanCode];
-  if (!session) return;
+  const key = findRoomKey(all, roomCode);
+  if (!key) return;
+  const session = all[key];
 
   const member = session.participants.find((p) => p.userId === userId);
   if (member) {
@@ -366,26 +463,23 @@ export function handleParticipantDisconnect(
 }
 
 /**
- * Processes incoming participant telemetry packet with strict ownership enforcement:
- * Player A cannot update or control Player B's aircraft.
+ * Processes incoming participant telemetry packet with strict ownership enforcement.
  */
 export function processParticipantTelemetry(
   roomCode: string,
   userId: string,
   rawState: any
 ): { success: boolean; sanitized?: RemotePlayerState; error?: string } {
-  const cleanCode = roomCode.trim().toUpperCase();
   const all = getActiveSessions();
-  const session = all[cleanCode];
-  if (!session) return { success: false, error: "Session not found." };
+  const key = findRoomKey(all, roomCode);
+  if (!key) return { success: false, error: "Session not found." };
+  const session = all[key];
 
-  // Validate room membership
   const member = session.participants.find((p) => p.userId === userId);
   if (!member) {
     return { success: false, error: "Unauthorized: Sender is not a participant in this room." };
   }
 
-  // Validate ownership: rawState.playerId must match calling userId
   if (rawState?.playerId && rawState.playerId !== userId) {
     return {
       success: false,
@@ -410,4 +504,49 @@ export function processParticipantTelemetry(
   saveActiveSessions(all);
 
   return { success: true, sanitized };
+}
+
+// ==========================================================
+// SERVER-SYNCED PERSISTENT ROOM API HELPERS (Cross-Device)
+// ==========================================================
+
+export async function fetchServerRooms(): Promise<MultiplayerLobbySession[]> {
+  if (typeof window === "undefined") return listAllLobbySessions();
+  try {
+    const res = await fetch("/api/multiplayer/rooms", { cache: "no-store" });
+    if (!res.ok) return listAllLobbySessions();
+    const data = await res.json();
+    const rooms: MultiplayerLobbySession[] = Array.isArray(data?.rooms) ? data.rooms : [];
+    const all = getActiveSessions();
+    for (const r of rooms) {
+      all[r.roomCode] = { ...all[r.roomCode], ...r };
+    }
+    saveActiveSessions(all);
+    return rooms;
+  } catch {
+    return listAllLobbySessions();
+  }
+}
+
+export async function dispatchRoomActionToServer(
+  action: "create" | "join" | "leave" | "update_member" | "update_map" | "start",
+  payload: Record<string, any>
+): Promise<{ success: boolean; session?: MultiplayerLobbySession; error?: string }> {
+  try {
+    const res = await fetch("/api/multiplayer/rooms", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, ...payload }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success) {
+      return { success: false, error: data?.error || "Room request failed." };
+    }
+    if (data.session) {
+      upsertLocalCachedSession(data.session);
+    }
+    return { success: true, session: data.session };
+  } catch {
+    return { success: false, error: "Network error communicating with room server." };
+  }
 }

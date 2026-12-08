@@ -48,5 +48,6 @@ next-env.d.ts
 *.blend1
 *.blend.zip
 
-# temporary test scratch scripts
+# temporary test scratch scripts & runtime multiplayer rooms
 scratch/
+data/

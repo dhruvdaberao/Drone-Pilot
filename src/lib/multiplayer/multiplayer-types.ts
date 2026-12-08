@@ -11,6 +11,7 @@ export interface RemotePlayerState {
   ownerUid?: string;
   callsign: string;
   droneId: string;
+  droneName?: string;
   droneQuantity?: number;
   droneType?: string;
   airframeType?: string;
@@ -50,11 +51,11 @@ export function sanitizeRemotePlayerState(raw: any): RemotePlayerState | null {
     return isNaN(num) ? fallback : Math.max(min, Math.min(max, num));
   };
 
-  const cleanCallsign = typeof raw.callsign === "string"
-    ? raw.callsign.substring(0, 20).replace(/[^a-zA-Z0-9_\-\s]/g, "")
-    : "PILOT";
+  const cleanCallsign =
+    typeof raw.callsign === "string"
+      ? raw.callsign.substring(0, 20).replace(/[^a-zA-Z0-9_\-\s]/g, "")
+      : "PILOT";
 
-  // Island world bounds: [-2500, 2500] horizontally, [0, 1500] vertical altitude
   const pos = raw.position || {};
   const rot = raw.rotation || {};
   const vel = raw.velocity || {};
@@ -64,7 +65,11 @@ export function sanitizeRemotePlayerState(raw: any): RemotePlayerState | null {
     ownerUid: typeof raw.ownerUid === "string" ? raw.ownerUid.substring(0, 128) : undefined,
     callsign: cleanCallsign,
     droneId: String(raw.droneId || "drone").substring(0, 36),
-    droneQuantity: typeof raw.droneQuantity === "number" ? Math.max(1, Math.min(9, Math.round(raw.droneQuantity))) : 1,
+    droneName: typeof raw.droneName === "string" ? raw.droneName.substring(0, 48) : undefined,
+    droneQuantity:
+      typeof raw.droneQuantity === "number"
+        ? Math.max(1, Math.min(9, Math.round(raw.droneQuantity)))
+        : 1,
     droneType: raw.droneType ? String(raw.droneType).substring(0, 36) : "quadcopter",
     airframeType: raw.airframeType ? String(raw.airframeType).substring(0, 36) : "quadcopter",
     configVersion: raw.configVersion ? String(raw.configVersion).substring(0, 10) : "1.0",
@@ -93,4 +98,3 @@ export function sanitizeRemotePlayerState(raw: any): RemotePlayerState | null {
     pingMs: typeof raw.pingMs === "number" ? raw.pingMs : 0,
   };
 }
-

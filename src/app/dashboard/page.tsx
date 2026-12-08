@@ -167,7 +167,7 @@ export default function AircraftHangarPage() {
             <div className="flex flex-col gap-3">
               <Button
                 onClick={() =>
-                  router.push(`/fly?drone=${activeDrone?.platformId || "quadcopter"}&region=coast`)
+                  router.push(`/mode?drone=${activeDrone?.platformId || "quadcopter"}`)
                 }
                 variant="primary"
                 className="w-full h-12 text-[13px] font-bold flex items-center justify-center gap-2.5 bg-[#FF5500] hover:bg-[#e04b00] text-white shadow-lg shadow-[#FF5500]/25 cursor-pointer"

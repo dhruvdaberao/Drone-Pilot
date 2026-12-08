@@ -444,12 +444,12 @@ export function ConfigurationOverview() {
               EDIT CONFIGURATION
             </Button>
             <Button
-              onClick={() => router.push(`/environment?drone=${activeCategory}`)}
+              onClick={() => router.push(`/mode?drone=${activeCategory}`)}
               variant="primary"
               className="w-full sm:w-auto"
               rightIcon={<ArrowRight className="w-4 h-4" />}
             >
-              SELECT ENVIRONMENT
+              CONTINUE TO FLIGHT MODE
             </Button>
           </div>
         </div>

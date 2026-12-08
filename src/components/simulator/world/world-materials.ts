@@ -2,27 +2,131 @@ import * as THREE from "three";
 
 // ==========================================================
 // DRONE PILOT — UNIFIED WORLD MATERIALS (PHASE 4)
-// Centralized PBR material strategy for a cohesive
-// "Premium Stylized Technical Simulation" aesthetic.
+// Centralized PBR material strategy with procedural textures
+// for a realistic aerospace simulation aesthetic.
 // ==========================================================
+
+function createProceduralTexture(
+  size: number,
+  draw: (ctx: CanvasRenderingContext2D, size: number) => void,
+  repeatX = 1,
+  repeatY = 1
+): THREE.CanvasTexture | null {
+  if (typeof document === "undefined") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  draw(ctx, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+const asphaltTex = createProceduralTexture(
+  256,
+  (ctx, size) => {
+    ctx.fillStyle = "#1c1e22";
+    ctx.fillRect(0, 0, size, size);
+    // Fine aggregate grain
+    for (let i = 0; i < 6500; i++) {
+      const x = Math.random() * size;
+      const y = Math.random() * size;
+      const v = 22 + Math.floor(Math.random() * 28);
+      ctx.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+    // Subtle longitudinal tire wear bands
+    ctx.fillStyle = "rgba(10, 12, 14, 0.22)";
+    ctx.fillRect(size * 0.22, 0, size * 0.14, size);
+    ctx.fillRect(size * 0.64, 0, size * 0.14, size);
+  },
+  1,
+  4
+);
+
+const concreteTex = createProceduralTexture(
+  256,
+  (ctx, size) => {
+    ctx.fillStyle = "#7c8490";
+    ctx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 3500; i++) {
+      const x = Math.random() * size;
+      const y = Math.random() * size;
+      const v = 105 + Math.floor(Math.random() * 35);
+      ctx.fillStyle = `rgb(${v},${v + 4},${v + 8})`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+    // Subtle expansion joint seams
+    ctx.strokeStyle = "rgba(40, 45, 52, 0.35)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(0, 0, size, size);
+    ctx.beginPath();
+    ctx.moveTo(size / 2, 0);
+    ctx.lineTo(size / 2, size);
+    ctx.moveTo(0, size / 2);
+    ctx.lineTo(size, size / 2);
+    ctx.stroke();
+  },
+  2,
+  2
+);
+
+const facadeTex = createProceduralTexture(
+  256,
+  (ctx, size) => {
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(0, 0, size, size);
+    const cols = 8;
+    const rows = 12;
+    const cw = size / cols;
+    const rh = size / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const lit = Math.random() > 0.62;
+        ctx.fillStyle = lit ? "#7dd3fc" : "#0f172a";
+        ctx.fillRect(c * cw + 3, r * rh + 3, cw - 6, rh - 6);
+        if (lit) {
+          ctx.fillStyle = "rgba(255, 255, 255, 0.25)";
+          ctx.fillRect(c * cw + 3, r * rh + 3, cw - 6, 3);
+        }
+      }
+    }
+  },
+  2,
+  4
+);
 
 export const WorldMaterials = {
   // --------------------------------------------------------
   // URBAN & INFRASTRUCTURE
   // --------------------------------------------------------
   asphalt: new THREE.MeshStandardMaterial({
-    color: 0x151618, // Very dark, fresh asphalt
-    roughness: 0.92,
-    metalness: 0.05,
+    color: 0x26292e,
+    map: asphaltTex,
+    roughness: 0.88,
+    metalness: 0.08,
     polygonOffset: true,
     polygonOffsetFactor: -3,
     polygonOffsetUnits: -3,
   }),
-  
+
   concrete: new THREE.MeshStandardMaterial({
-    color: 0x78818f,
-    roughness: 0.75,
-    metalness: 0.15,
+    color: 0x8b95a3,
+    map: concreteTex,
+    roughness: 0.78,
+    metalness: 0.12,
+  }),
+
+  skyscraperFacade: new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    map: facadeTex,
+    roughness: 0.28,
+    metalness: 0.65,
   }),
 
   steel: new THREE.MeshStandardMaterial({

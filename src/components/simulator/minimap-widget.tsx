@@ -8,6 +8,7 @@
 
 import React, { useMemo } from "react";
 import { TelemetryState } from "@/lib/simulation/types";
+import { RemotePlayerState } from "@/lib/multiplayer/multiplayer-types";
 import { generateCoastlinePolygon } from "@/lib/world/coastline-math";
 import { HELIPAD_LIST } from "@/lib/world/helipad-definitions";
 import { Navigation, Target, MapPin } from "lucide-react";
@@ -24,6 +25,7 @@ interface MinimapWidgetProps {
   telemetry: TelemetryState;
   onClick: () => void;
   activeWaypoint?: NavigationWaypoint | null;
+  remotePlayers?: RemotePlayerState[];
 }
 
 const RADAR_RANGE_METERS = 180; // 180m radar radius
@@ -31,7 +33,7 @@ const CANV_SIZE = 200;
 const CENTER = 100;
 const SCALE = CENTER / RADAR_RANGE_METERS; // ~0.555 px/m
 
-export function MinimapWidget({ telemetry, onClick, activeWaypoint }: MinimapWidgetProps) {
+export function MinimapWidget({ telemetry, onClick, activeWaypoint, remotePlayers = [] }: MinimapWidgetProps) {
   const droneX = telemetry.position.x;
   const droneZ = telemetry.position.z;
   const heading = telemetry.heading;
@@ -133,7 +135,7 @@ export function MinimapWidget({ telemetry, onClick, activeWaypoint }: MinimapWid
       title="Tactical Radar GPS — Click to open Full Island Map (M)"
     >
       {/* Outer Tactical Bezel Frame */}
-      <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-full bg-white/95 border-2 border-neutral-300 shadow-lg relative overflow-hidden flex items-center justify-center backdrop-blur-md">
+      <div className="w-20 h-20 sm:w-28 sm:h-28 rounded-full bg-white/95 border-2 border-neutral-300 shadow-lg relative overflow-hidden flex items-center justify-center backdrop-blur-md">
         
         {/* Dynamic SVG Radar Canvas */}
         <svg viewBox="0 0 200 200" className="w-full h-full">
@@ -275,6 +277,22 @@ export function MinimapWidget({ telemetry, onClick, activeWaypoint }: MinimapWid
                 <polygon points="6,0 -4,-5 -1,0 -4,5" fill="#ffffff" stroke="#ffffff" strokeWidth="0.8" />
               </g>
             )}
+
+            {/* Remote Multiplayer Pilots Blips */}
+            {remotePlayers.map((p) => {
+              const rx = CENTER + (p.position.x - droneX) * SCALE;
+              const ry = CENTER + (p.position.z - droneZ) * SCALE;
+              const dist = Math.hypot(p.position.x - droneX, p.position.z - droneZ);
+              if (dist > RADAR_RANGE_METERS + 20) return null;
+              return (
+                <g key={p.playerId} transform={`translate(${rx}, ${ry})`}>
+                  <circle cx="0" cy="0" r="4" fill="#FF5500" stroke="#ffffff" strokeWidth="1" />
+                  <text x="0" y="-7" fill="#ffffff" fontSize="6.5" fontWeight="bold" textAnchor="middle" fontFamily="monospace">
+                    {p.callsign.slice(0, 8)}
+                  </text>
+                </g>
+              );
+            })}
 
             {/* 8. Drone Forward Radar Vision Cone */}
             <g transform={`translate(100, 100) rotate(${heading})`}>

@@ -2,7 +2,7 @@ if (typeof window !== "undefined") {
   throw new Error("This module can only be executed on the server.");
 }
 
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 import {
   getFirebaseAdminAuth,
   isFirebaseAdminConfigured,
@@ -54,17 +54,89 @@ export function isAdminEmail(email: string | null | undefined): boolean {
   return adminList.includes(normalized);
 }
 
+export interface VerifiedFirebaseUserMeta {
+  emailVerified: boolean;
+  creationTime: string;
+  lastSignInTime: string | null;
+  photoURL: string | null;
+  disabled: boolean;
+  providerIds: string[];
+}
+
 export interface AdminAuthResult {
   uid: string;
   email: string;
   isAdmin: boolean;
   name?: string;
+  verifiedVia?: "firebase-admin" | "firebase-rest" | "mock";
+  bearerToken?: string;
+  firebaseUser?: VerifiedFirebaseUserMeta;
+}
+
+/**
+ * Verifies a Firebase ID token via Firebase Identity Toolkit REST API
+ * when FIREBASE_SERVICE_ACCOUNT_JSON is not configured on the server.
+ */
+async function verifyTokenViaIdentityToolkit(idToken: string): Promise<{
+  uid: string;
+  email: string;
+  name?: string;
+  firebaseUser: VerifiedFirebaseUserMeta;
+}> {
+  const apiKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY?.trim();
+  if (!apiKey) {
+    throw new AdminAuthError(401, "Invalid authentication credentials.");
+  }
+
+  const res = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ idToken }),
+      cache: "no-store",
+    }
+  );
+
+  if (!res.ok) {
+    throw new AdminAuthError(401, "Firebase session expired or invalid. Please sign in again.");
+  }
+
+  const data = await res.json().catch(() => null);
+  const account = data?.users?.[0];
+  if (!account || !account.localId || !account.email) {
+    throw new AdminAuthError(401, "Invalid Firebase authentication token.");
+  }
+
+  const createdMs = account.createdAt ? Number(account.createdAt) : Date.now();
+  const lastLoginMs = account.lastLoginAt ? Number(account.lastLoginAt) : null;
+
+  return {
+    uid: account.localId,
+    email: String(account.email).trim().toLowerCase(),
+    name: account.displayName || String(account.email).split("@")[0],
+    firebaseUser: {
+      emailVerified: Boolean(account.emailVerified),
+      creationTime: Number.isFinite(createdMs)
+        ? new Date(createdMs).toISOString()
+        : new Date().toISOString(),
+      lastSignInTime:
+        lastLoginMs && Number.isFinite(lastLoginMs)
+          ? new Date(lastLoginMs).toISOString()
+          : null,
+      photoURL: account.photoUrl || null,
+      disabled: Boolean(account.disabled),
+      providerIds: Array.isArray(account.providerUserInfo)
+        ? account.providerUserInfo.map((p: any) => p.providerId).filter(Boolean)
+        : ["password"],
+    },
+  };
 }
 
 /**
  * Validates the Authorization Bearer header on incoming Next.js API requests
  * and verifies that the caller has administrative privileges.
- * 
+ *
  * Throws an Error with code 401 or 403 if unauthorized.
  */
 export async function verifyAdminRequest(req: NextRequest): Promise<AdminAuthResult> {
@@ -79,7 +151,7 @@ export async function verifyAdminRequest(req: NextRequest): Promise<AdminAuthRes
     throw new AdminAuthError(401, "Invalid bearer token.");
   }
 
-  // 1. When Firebase Admin SDK is configured, perform cryptographic verification
+  // 1. When Firebase Admin SDK is configured, perform full cryptographic verification
   if (isFirebaseAdminConfigured()) {
     try {
       const decoded = await getFirebaseAdminAuth().verifyIdToken(token);
@@ -101,6 +173,8 @@ export async function verifyAdminRequest(req: NextRequest): Promise<AdminAuthRes
         email,
         isAdmin: true,
         name: decoded.name || email.split("@")[0],
+        verifiedVia: "firebase-admin",
+        bearerToken: token,
       };
     } catch (err: any) {
       if (err instanceof AdminAuthError) throw err;
@@ -108,9 +182,8 @@ export async function verifyAdminRequest(req: NextRequest): Promise<AdminAuthRes
     }
   }
 
-  // 2. Local development fallback (when testing locally without live Firebase Admin credentials)
+  // 2. Local development mock fallback (when using mock-auth mode or unit tests)
   if (token.startsWith("mock-token-")) {
-    // Format: mock-token-<uid>-<email>
     const parts = token.slice("mock-token-".length).split("-");
     const uid = parts[0] || "admin_dev";
     const email = parts.slice(1).join("-").toLowerCase();
@@ -124,10 +197,29 @@ export async function verifyAdminRequest(req: NextRequest): Promise<AdminAuthRes
       email,
       isAdmin: true,
       name: email.split("@")[0],
+      verifiedVia: "mock",
+      bearerToken: token,
     };
   }
 
-  // Local JWT check or mock header
+  // 3. Real Firebase Client ID Token verified via Firebase Identity Toolkit REST API
+  if (token.split(".").length === 3) {
+    const verified = await verifyTokenViaIdentityToolkit(token);
+    if (!isAdminEmail(verified.email)) {
+      throw new AdminAuthError(403, "Administrator access required. Insufficient permissions.");
+    }
+    return {
+      uid: verified.uid,
+      email: verified.email,
+      isAdmin: true,
+      name: verified.name,
+      verifiedVia: "firebase-rest",
+      bearerToken: token,
+      firebaseUser: verified.firebaseUser,
+    };
+  }
+
+  // 4. Optional mock header fallback
   const localPilotHeader = req.headers.get("x-mock-pilot-email");
   if (localPilotHeader && isAdminEmail(localPilotHeader)) {
     return {
@@ -135,6 +227,8 @@ export async function verifyAdminRequest(req: NextRequest): Promise<AdminAuthRes
       email: localPilotHeader.toLowerCase(),
       isAdmin: true,
       name: localPilotHeader.split("@")[0],
+      verifiedVia: "mock",
+      bearerToken: token,
     };
   }
 

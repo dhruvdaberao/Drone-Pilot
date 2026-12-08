@@ -102,61 +102,24 @@ const COACH_STEPS: CoachStep[] = [
 ];
 
 function StepVisualIndicator({ stepId }: { stepId: string }) {
+  const iconClass = "h-4 w-4 text-[#FF5500] shrink-0";
   switch (stepId) {
     case "takeoff":
-      return (
-        <div className="relative flex flex-col items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-orange-500/20 border border-orange-500/40 text-orange-400 shrink-0 shadow-sm">
-          <ArrowUp className="h-6 w-6 animate-bounce" />
-          <div className="absolute -bottom-0.5 w-5 h-0.5 bg-orange-400 rounded-full animate-pulse" />
-        </div>
-      );
+      return <ArrowUp className={iconClass} />;
     case "hover":
-      return (
-        <div className="relative flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-cyan-500/20 border border-cyan-500/40 text-cyan-400 shrink-0 shadow-[0_0_15px_rgba(6,182,212,0.25)]">
-          <Crosshair className="h-6 w-6 animate-pulse" />
-          <div className="absolute inset-1.5 border border-cyan-400/40 rounded-full animate-ping" />
-        </div>
-      );
+      return <Crosshair className={iconClass} />;
     case "forward":
-      return (
-        <div className="relative flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 shrink-0 shadow-[0_0_15px_rgba(16,185,129,0.25)]">
-          <div className="flex items-center -space-x-1.5 animate-pulse">
-            <ChevronRight className="h-5 w-5 opacity-60" />
-            <ChevronRight className="h-6 w-6" />
-          </div>
-        </div>
-      );
+      return <ArrowUp className={iconClass} />;
     case "bank_turn":
-      return (
-        <div className="relative flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-400 shrink-0 shadow-[0_0_15px_rgba(245,158,11,0.25)]">
-          <RotateCw className="h-6 w-6 animate-spin" style={{ animationDuration: "5s" }} />
-        </div>
-      );
+      return <RotateCw className={iconClass} />;
     case "high_speed":
-      return (
-        <div className="relative flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-purple-500/20 border border-purple-500/40 text-purple-400 shrink-0 shadow-[0_0_15px_rgba(168,85,247,0.25)]">
-          <ChevronsRight className="h-7 w-7 animate-pulse" />
-        </div>
-      );
+      return <ChevronsRight className={iconClass} />;
     case "tactical_recon":
-      return (
-        <div className="relative flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-blue-500/20 border border-blue-500/40 text-blue-400 shrink-0 shadow-[0_0_15px_rgba(59,130,246,0.25)]">
-          <Compass className="h-6 w-6 animate-spin" style={{ animationDuration: "8s" }} />
-        </div>
-      );
+      return <Compass className={iconClass} />;
     case "landing":
-      return (
-        <div className="relative flex flex-col items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-400 shrink-0 shadow-[0_0_15px_rgba(244,63,94,0.25)]">
-          <ArrowDown className="h-6 w-6 animate-bounce" />
-          <div className="absolute -bottom-0.5 w-6 h-1 bg-rose-400 rounded-full" />
-        </div>
-      );
+      return <ArrowDown className={iconClass} />;
     default:
-      return (
-        <div className="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-orange-500/20 text-orange-400 shrink-0">
-          <Sparkles className="h-6 w-6 animate-pulse" />
-        </div>
-      );
+      return <Sparkles className={iconClass} />;
   }
 }
 
@@ -316,27 +279,23 @@ export function TutorialOverlay({ telemetry, onDismiss }: TutorialOverlayProps) 
     );
   }
 
-  // Active Game-Style Transparent HUD Coach
+  // Minimalistic Floating Guide Strip
   return (
-    <div className="fixed bottom-24 sm:bottom-20 left-1/2 -translate-x-1/2 z-40 w-full max-w-xl px-4 font-mono select-none pointer-events-auto animate-in fade-in slide-in-from-bottom-4 duration-300">
-      <div className="bg-neutral-950/80 backdrop-blur-xl border border-white/20 rounded-2xl shadow-[0_12px_40px_rgba(0,0,0,0.65)] p-3 sm:p-3.5 relative transition-all text-white">
-        {/* Step Header */}
-        <div className="flex items-center justify-between pb-2 border-b border-white/10">
-          <div className="flex items-center gap-2">
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FF5500] opacity-75" />
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-[#FF5500]" />
+    <div className="fixed bottom-24 sm:bottom-20 left-1/2 -translate-x-1/2 z-40 w-full max-w-lg px-4 font-sans select-none pointer-events-auto animate-in fade-in slide-in-from-bottom-3 duration-200">
+      <div className="bg-[#0d0f13]/92 backdrop-blur-xl border border-white/[0.1] rounded-xl shadow-2xl px-4 py-3 text-white space-y-2.5">
+        {/* Top Row: Step + Controls */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <StepVisualIndicator stepId={step.id} />
+            <span className="text-[11px] font-bold uppercase tracking-wider text-white truncate">
+              {step.title}
             </span>
-            <span className="text-[10px] font-extrabold text-white/90 tracking-wider">
-              FLIGHT COACH • {step.stepNum}/7
-            </span>
-            <span className="text-[9px] font-bold bg-[#FF5500]/20 text-[#FF5500] px-1.5 py-0.5 rounded border border-[#FF5500]/40">
-              {step.badge}
+            <span className="text-[10px] font-mono text-neutral-500 shrink-0">
+              {step.stepNum}/7
             </span>
           </div>
 
-          <div className="flex items-center gap-1">
-            {/* Step Navigation Arrows (Browse 1 by 1) */}
+          <div className="flex items-center gap-1 shrink-0">
             <button
               onClick={() => setCurrentStepIndex((prev) => Math.max(0, prev - 1))}
               disabled={currentStepIndex === 0}
@@ -355,101 +314,62 @@ export function TutorialOverlay({ telemetry, onDismiss }: TutorialOverlayProps) 
             </button>
             <button
               onClick={() => setIsMinimized(true)}
-              className="text-neutral-400 hover:text-white p-1 rounded transition-colors cursor-pointer ml-1"
+              className="text-neutral-400 hover:text-white p-1 rounded transition-colors cursor-pointer"
               title="Minimize"
             >
               <ChevronDown className="h-3.5 w-3.5" />
             </button>
             <button
               onClick={handlePermanentDismiss}
-              className="text-neutral-400 hover:text-rose-400 p-1 rounded transition-colors cursor-pointer"
-              title="Close and don't show again"
+              className="text-neutral-400 hover:text-white p-1 rounded transition-colors cursor-pointer"
+              title="Dismiss guide"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
 
-        {/* Step Body with Animated Arrow Indicator */}
+        {/* Instruction or Success */}
         {isStepSuccess ? (
-          <div className="py-2.5 flex items-center gap-3 animate-in zoom-in-95 duration-200">
-            <CheckCircle2 className="h-6 w-6 text-emerald-400 shrink-0 animate-bounce" />
-            <div>
-              <div className="text-xs font-black text-emerald-400 tracking-wide">
-                STEP COMPLETE!
-              </div>
-              <div className="text-[11px] font-bold text-white/90 mt-0.5">
-                {step.successMessage}
-              </div>
-            </div>
+          <div className="flex items-center gap-2.5 text-xs text-white py-0.5">
+            <CheckCircle2 className="h-4 w-4 text-[#FF5500] shrink-0" />
+            <span className="font-medium">{step.successMessage}</span>
           </div>
         ) : (
-          <div className="pt-2.5 flex items-center gap-3">
-            {/* Visual Animated Directional Arrow / Target Indicator */}
-            <StepVisualIndicator stepId={step.id} />
-
-            {/* Instruction Text & Keys */}
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center justify-between gap-2">
-                <h4 className="font-heading text-xs font-black text-white uppercase tracking-wide truncate">
-                  {step.title}
-                </h4>
-              </div>
-              <p className="text-[11px] text-neutral-300 leading-relaxed mt-0.5">
-                {step.instruction}
-              </p>
-
-              {/* Action Keys & Progress */}
-              <div className="mt-2 flex items-center justify-between flex-wrap gap-2 pt-1.5 border-t border-white/10">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider">
-                    INPUT:
-                  </span>
-                  {step.keys.map((k) => (
-                    <kbd
-                      key={k}
-                      className="px-1.5 py-0.5 rounded bg-white/10 text-[#FF5500] font-mono text-[10px] font-extrabold border border-white/20 shadow-xs"
-                    >
-                      {k}
-                    </kbd>
-                  ))}
-                </div>
-
-                {/* Progress Dots */}
-                <div className="flex items-center gap-1 shrink-0">
-                  {COACH_STEPS.map((s, idx) => (
-                    <button
-                      key={s.id}
-                      onClick={() => setCurrentStepIndex(idx)}
-                      className={"h-1.5 rounded-full transition-all cursor-pointer " + (
-                        idx === currentStepIndex
-                          ? "w-4 bg-[#FF5500]"
-                          : idx < currentStepIndex
-                          ? "w-2 bg-emerald-400"
-                          : "w-1.5 bg-white/20 hover:bg-white/40"
-                      )}
-                      title={"Step " + (idx + 1) + ": " + s.badge}
-                    />
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
+          <p className="text-xs text-neutral-300 leading-relaxed">
+            {step.instruction}
+          </p>
         )}
 
-        {/* Dismiss Hint */}
-        <div className="mt-1.5 pt-1 border-t border-white/5 flex items-center justify-between text-[9px] text-neutral-400">
-          <div className="flex items-center gap-1">
-            <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            <span>Telemetry verified in real-time</span>
+        {/* Bottom Row: Key Pills + Step Dots */}
+        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06]">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {step.keys.map((k) => (
+              <kbd
+                key={k}
+                className="px-2 py-0.5 rounded bg-white/[0.06] text-white font-mono text-[10px] font-semibold border border-white/[0.1]"
+              >
+                {k}
+              </kbd>
+            ))}
           </div>
-          <button
-            onClick={handlePermanentDismiss}
-            className="text-neutral-400 hover:text-white flex items-center gap-1 transition-colors cursor-pointer"
-          >
-            <EyeOff className="h-2.5 w-2.5" />
-            <span>Don&apos;t show again</span>
-          </button>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {COACH_STEPS.map((s, idx) => (
+              <button
+                key={s.id}
+                onClick={() => setCurrentStepIndex(idx)}
+                className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                  idx === currentStepIndex
+                    ? "w-4 bg-[#FF5500]"
+                    : idx < currentStepIndex
+                    ? "w-1.5 bg-white/50"
+                    : "w-1.5 bg-white/15 hover:bg-white/30"
+                }`}
+                title={`Step ${idx + 1}: ${s.badge}`}
+              />
+            ))}
+          </div>
         </div>
       </div>
     </div>

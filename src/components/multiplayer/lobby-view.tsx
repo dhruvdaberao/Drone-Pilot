@@ -9,6 +9,8 @@ import {
   startLobbySession,
   leaveLobbySession,
   selectSessionDrone,
+  selectSessionMemberRegion,
+  dispatchRoomActionToServer,
 } from "@/lib/multiplayer/session-coordinator";
 import { getDroneById } from "@/lib/drones";
 import { DroneSelectionView } from "./drone-selection-view";
@@ -20,11 +22,44 @@ import {
   Play,
   LogOut,
   MapPin,
-  Shield,
-  Radio,
-  Settings,
+  Lock,
+  Globe,
+  Share2,
   AlertCircle,
+  Settings2,
 } from "lucide-react";
+
+export async function shareRoomInvite(
+  roomCode: string,
+  roomName: string,
+  isPrivate?: boolean
+): Promise<"shared" | "copied"> {
+  if (typeof window === "undefined") return "copied";
+  const joinUrl = `${window.location.origin}/multiplayer?join=${encodeURIComponent(roomCode)}`;
+  const shareText = `Join my Drone Pilot flight room "${roomName}" (Code: ${roomCode})${
+    isPrivate ? " [Private Room — ask me for password]" : ""
+  }: ${joinUrl}`;
+
+  if (navigator.share) {
+    try {
+      await navigator.share({
+        title: `Drone Pilot — ${roomName}`,
+        text: `Join my Drone Pilot airspace room "${roomName}" (${roomCode})`,
+        url: joinUrl,
+      });
+      return "shared";
+    } catch {
+      // User dismissed or share unavailable; fall back to clipboard copy
+    }
+  }
+
+  try {
+    await navigator.clipboard?.writeText(shareText);
+  } catch {
+    // Fallback
+  }
+  return "copied";
+}
 
 export function MultiplayerLobbyView({
   session,
@@ -39,129 +74,204 @@ export function MultiplayerLobbyView({
   onLaunchFlight: (session: MultiplayerLobbySession) => void;
   onLeaveSession: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [sharedInvite, setSharedInvite] = useState(false);
   const [isChangingDrone, setIsChangingDrone] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
 
   const isHost = session.hostUserId === currentUserId;
   const currentMember = session.participants.find((p) => p.userId === currentUserId);
-  const selectedMapDef =
-    MULTIPLAYER_MAPS.find((m) => m.id === session.selectedMap) || MULTIPLAYER_MAPS[0];
+  const myRegionId = currentMember?.selectedRegion || session.selectedMap;
+  const myMapDef =
+    MULTIPLAYER_MAPS.find((m) => m.id === myRegionId) || MULTIPLAYER_MAPS[0];
 
   const handleCopyCode = () => {
     navigator.clipboard?.writeText(session.roomCode);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 2000);
   };
 
-  const handleToggleReady = () => {
+  const handleShare = async () => {
+    await shareRoomInvite(session.roomCode, session.sessionName, session.isPrivate);
+    setSharedInvite(true);
+    setTimeout(() => setSharedInvite(false), 2500);
+  };
+
+  const handleToggleReady = async () => {
     setStatusError(null);
-    const res = toggleMemberReady(session.roomCode, currentUserId);
-    if (res.success && res.session) {
-      onSessionUpdated(res.session);
-    } else if (res.error) {
-      setStatusError(res.error);
+    const nextReady = !(currentMember?.isReady ?? false);
+    const localRes = toggleMemberReady(session.roomCode, currentUserId, nextReady);
+    const serverRes = await dispatchRoomActionToServer("update_member", {
+      roomCode: session.roomCode,
+      userId: currentUserId,
+      isReady: nextReady,
+    });
+    const updated = serverRes.session || localRes.session;
+    if (updated) onSessionUpdated(updated);
+    else if (serverRes.error || localRes.error) {
+      setStatusError(serverRes.error || localRes.error || "Unable to update ready status.");
     }
   };
 
-  const handleMapChange = (mapId: string) => {
+  const handleMyRegionChange = async (regionId: string) => {
     setStatusError(null);
-    const res = selectSessionMap(session.roomCode, currentUserId, mapId);
-    if (res.success && res.session) {
-      onSessionUpdated(res.session);
-    } else if (res.error) {
-      setStatusError(res.error);
+    const localRes = selectSessionMemberRegion(session.roomCode, currentUserId, regionId);
+    const serverRes = await dispatchRoomActionToServer("update_member", {
+      roomCode: session.roomCode,
+      userId: currentUserId,
+      selectedRegion: regionId,
+    });
+    const updated = serverRes.session || localRes.session;
+    if (updated) onSessionUpdated(updated);
+  };
+
+  const handleHostDefaultMapChange = async (mapId: string) => {
+    setStatusError(null);
+    const localRes = selectSessionMap(session.roomCode, currentUserId, mapId);
+    const serverRes = await dispatchRoomActionToServer("update_map", {
+      roomCode: session.roomCode,
+      userId: currentUserId,
+      mapId,
+    });
+    const updated = serverRes.session || localRes.session;
+    if (updated) onSessionUpdated(updated);
+    else if (serverRes.error || localRes.error) {
+      setStatusError(serverRes.error || localRes.error || "Unable to change default sector.");
     }
   };
 
-  const handleSelectDrone = (droneId: string) => {
+  const handleSelectDrone = async (droneId: string) => {
     setStatusError(null);
-    const res = selectSessionDrone(session.roomCode, currentUserId, droneId);
-    if (res.success && res.session) {
-      onSessionUpdated(res.session);
+    const localRes = selectSessionDrone(session.roomCode, currentUserId, droneId);
+    const serverRes = await dispatchRoomActionToServer("update_member", {
+      roomCode: session.roomCode,
+      userId: currentUserId,
+      droneModelId: droneId,
+    });
+    const updated = serverRes.session || localRes.session;
+    if (updated) {
+      onSessionUpdated(updated);
       setIsChangingDrone(false);
-    } else if (res.error) {
-      setStatusError(res.error);
+    } else if (serverRes.error || localRes.error) {
+      setStatusError(serverRes.error || localRes.error || "Unable to switch aircraft.");
     }
   };
 
-  const handleStartFlight = () => {
+  const handleEnterAirspace = async () => {
     setStatusError(null);
-    const res = startLobbySession(session.roomCode, currentUserId);
-    if (res.success && res.session) {
-      onSessionUpdated(res.session);
-      onLaunchFlight(res.session);
-    } else if (res.error) {
-      setStatusError(res.error);
+    if (isHost && session.status !== "AIRBORNE") {
+      const localRes = startLobbySession(session.roomCode, currentUserId);
+      if (!localRes.success) {
+        setStatusError(localRes.error || "Unable to launch flight.");
+        return;
+      }
+      const serverRes = await dispatchRoomActionToServer("start", {
+        roomCode: session.roomCode,
+        userId: currentUserId,
+      });
+      const updated = serverRes.session || localRes.session!;
+      onSessionUpdated(updated);
+      onLaunchFlight(updated);
+      return;
     }
+
+    onLaunchFlight(session);
   };
 
-  const handleLeave = () => {
+  const handleLeave = async () => {
     leaveLobbySession(session.roomCode, currentUserId);
+    await dispatchRoomActionToServer("leave", {
+      roomCode: session.roomCode,
+      userId: currentUserId,
+    });
     onLeaveSession();
   };
 
   return (
     <div className="space-y-6">
-      {/* Top Banner & Room Code */}
-      <div className="bg-[#11141a] border border-white/10 rounded-2xl p-6 shadow-2xl relative overflow-hidden">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* Room Header */}
+      <div className="bg-[#0d0f13] border border-white/[0.08] rounded-xl p-6">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
           <div>
-            <div className="flex items-center gap-2 mb-1.5">
-              <span className="text-[10px] font-bold tracking-widest uppercase px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30 font-mono">
-                PUBG Multi-Airspace Lobby
+            <div className="flex items-center gap-2.5 mb-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 text-[10px] font-bold tracking-[0.15em] uppercase px-2.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.08] text-neutral-300">
+                {session.isPrivate ? (
+                  <>
+                    <Lock className="w-3 h-3 text-[#FF5500]" /> Private Room
+                  </>
+                ) : (
+                  <>
+                    <Globe className="w-3 h-3 text-[#FF5500]" /> Public Room
+                  </>
+                )}
               </span>
-              <span className="text-xs text-neutral-400 font-mono">
-                Status: <strong className="text-[#00FFAA]">{session.status}</strong>
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+                Status: <strong className="text-[#FF5500]">{session.status}</strong>
               </span>
             </div>
-            <h2 className="text-2xl font-black text-white uppercase tracking-tight font-heading">
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-white uppercase tracking-tight">
               {session.sessionName}
             </h2>
             <p className="text-xs text-neutral-400 mt-1">
-              Assemble your squadron, select aircraft models, verify readiness, and launch synchronized flight operations.
+              Persistent room saved permanently. Pick your aircraft and starting sector, or invite teammates to join.
             </p>
           </div>
 
-          {/* Room Code Pill */}
-          <div className="flex items-center gap-3 self-start md:self-auto bg-black/50 border border-white/15 px-4 py-2.5 rounded-xl">
-            <div>
-              <div className="text-[9px] uppercase font-bold text-neutral-500 tracking-wider">
-                Room Access Code
+          {/* Room Code + Share Controls */}
+          <div className="flex flex-wrap items-center gap-2.5 self-start md:self-auto">
+            <div className="flex items-center gap-3 bg-[#08090a] border border-white/[0.1] px-4 py-2 rounded-lg">
+              <div>
+                <div className="text-[9px] uppercase font-bold text-neutral-500 tracking-wider">
+                  Room Code
+                </div>
+                <div className="text-lg font-mono font-extrabold tracking-widest text-[#FF5500] leading-tight">
+                  {session.roomCode}
+                </div>
               </div>
-              <div className="text-2xl font-black font-mono tracking-widest text-[#FF5500]">
-                {session.roomCode}
-              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={handleCopyCode}
+                className="cursor-pointer"
+                leftIcon={
+                  copiedCode ? (
+                    <Check className="w-3.5 h-3.5 text-[#FF5500]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )
+                }
+              >
+                {copiedCode ? "Copied" : "Copy"}
+              </Button>
             </div>
+
             <Button
               size="sm"
-              variant="outline"
-              onClick={handleCopyCode}
-              className="h-9 px-3 border-white/10 text-xs text-neutral-300 hover:text-white"
+              variant="secondary"
+              onClick={handleShare}
+              className="h-[52px] cursor-pointer"
+              leftIcon={
+                sharedInvite ? (
+                  <Check className="w-4 h-4 text-[#FF5500]" />
+                ) : (
+                  <Share2 className="w-4 h-4 text-[#FF5500]" />
+                )
+              }
             >
-              {copied ? (
-                <>
-                  <Check className="w-3.5 h-3.5 mr-1 text-[#00FFAA]" /> Copied
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5 mr-1" /> Copy
-                </>
-              )}
+              {sharedInvite ? "Link Copied" : "Share Room"}
             </Button>
           </div>
         </div>
 
-        {/* Error Alert */}
         {statusError && (
-          <div className="mt-4 p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-center justify-between">
+          <div className="mt-4 px-4 py-3 rounded-lg bg-red-950/30 border border-red-500/30 text-red-200 text-xs flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
+              <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
               <span>{statusError}</span>
             </div>
             <button
               onClick={() => setStatusError(null)}
-              className="text-neutral-400 hover:text-white text-sm"
+              className="text-neutral-400 hover:text-white text-sm cursor-pointer"
             >
               &times;
             </button>
@@ -169,10 +279,10 @@ export function MultiplayerLobbyView({
         )}
       </div>
 
-      {/* Modal: Change Drone Selection */}
+      {/* Change Aircraft Modal */}
       {isChangingDrone && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 overflow-y-auto">
-          <div className="bg-[#11141a] border border-white/15 rounded-2xl p-6 max-w-4xl w-full max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto">
+          <div className="bg-[#0d0f13] border border-white/[0.12] rounded-xl p-6 max-w-4xl w-full max-h-[90vh] overflow-y-auto">
             <DroneSelectionView
               selectedDroneId={currentMember?.droneModelId || "aero-trainer-x4"}
               onSelectDrone={handleSelectDrone}
@@ -182,18 +292,18 @@ export function MultiplayerLobbyView({
         </div>
       )}
 
-      {/* Main Grid: Participants List & Map Selection / Launch Bar */}
+      {/* Main Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 Cols: Squad Members Roster */}
-        <div className="lg:col-span-2 bg-[#0f1115] border border-white/10 rounded-2xl p-6 shadow-xl">
-          <div className="flex items-center justify-between pb-4 border-b border-white/5 mb-5">
+        {/* Left 2 Cols: Room Members Roster */}
+        <div className="lg:col-span-2 bg-[#0d0f13] border border-white/[0.08] rounded-xl p-6">
+          <div className="flex items-center justify-between pb-4 border-b border-white/[0.07] mb-5">
             <div className="flex items-center gap-2">
               <Users className="w-4 h-4 text-[#FF5500]" />
-              <h3 className="text-base font-bold text-white uppercase tracking-wider">
-                Airspace Squadron Roster
+              <h3 className="text-sm font-bold text-white uppercase tracking-[0.15em]">
+                Room Members
               </h3>
             </div>
-            <span className="text-xs font-mono px-2.5 py-1 rounded-full bg-white/5 text-neutral-300 border border-white/10">
+            <span className="text-xs font-medium text-neutral-400">
               {session.participants.length} / {session.maxParticipants} Pilots
             </span>
           </div>
@@ -202,70 +312,77 @@ export function MultiplayerLobbyView({
             {session.participants.map((member) => {
               const drone = getDroneById(member.droneModelId) || {
                 name: member.droneModelId,
-                tagline: "Standard Multi-Rotor",
-                badge: "Class 4A",
+                badge: "Multirotor",
               };
               const isCurrent = member.userId === currentUserId;
+              const memberRegion =
+                MULTIPLAYER_MAPS.find(
+                  (m) => m.id === (member.selectedRegion || session.selectedMap)
+                ) || MULTIPLAYER_MAPS[0];
 
               return (
                 <div
                   key={member.userId}
-                  className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-all ${
+                  className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
                     isCurrent
-                      ? "bg-[#FF5500]/5 border-[#FF5500]/40"
-                      : "bg-neutral-900/40 border-white/5"
+                      ? "bg-[#08090a] border-[#FF5500]/45"
+                      : "bg-[#08090a]/60 border-white/[0.06]"
                   }`}
                 >
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3.5 min-w-0">
                     <div
-                      className={`w-10 h-10 rounded-lg flex items-center justify-center font-bold font-mono text-sm ${
+                      className={`w-10 h-10 rounded-lg flex items-center justify-center font-bold text-[10px] tracking-wider shrink-0 ${
                         member.isHost
-                          ? "bg-[#FF5500] text-white shadow-md shadow-[#FF5500]/30"
-                          : "bg-neutral-800 text-neutral-300 border border-white/10"
+                          ? "bg-[#FF5500] text-white"
+                          : "bg-white/[0.05] text-neutral-300 border border-white/[0.08]"
                       }`}
                     >
                       {member.isHost ? "HOST" : "PILOT"}
                     </div>
 
-                    <div>
+                    <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-bold text-sm text-white">{member.callsign}</span>
+                        <span className="font-bold text-sm text-white truncate">
+                          {member.callsign}
+                        </span>
                         {isCurrent && (
-                          <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-neutral-800 text-neutral-300">
-                            YOU
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#FF5500]/15 text-[#FF5500] uppercase">
+                            You
                           </span>
                         )}
-                        <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-white/5 text-neutral-400">
-                          {drone.badge}
-                        </span>
                       </div>
-                      <div className="text-xs text-neutral-400 font-mono mt-0.5">
-                        Selected: <strong className="text-white">{drone.name}</strong> ({member.droneCategory})
+                      <div className="text-xs text-neutral-400 mt-0.5 flex flex-wrap items-center gap-x-2">
+                        <span>
+                          Drone: <strong className="text-neutral-200">{drone.name}</strong>
+                        </span>
+                        <span className="text-neutral-700">·</span>
+                        <span>
+                          Spawn: <strong className="text-neutral-200">{memberRegion.name}</strong>
+                        </span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3 self-end sm:self-center">
-                    {/* Ready Badge */}
+                  <div className="flex items-center gap-2.5 self-end sm:self-center shrink-0">
                     <span
-                      className={`text-xs font-bold font-mono px-3 py-1 rounded-full uppercase tracking-wider ${
+                      className={`text-[10px] font-bold px-2.5 py-1 rounded uppercase tracking-wider border ${
                         member.isReady
-                          ? "bg-[#00FFAA]/20 text-[#00FFAA] border border-[#00FFAA]/40"
-                          : "bg-yellow-500/20 text-yellow-300 border border-yellow-500/40"
+                          ? "bg-white/[0.06] border-white/[0.12] text-white"
+                          : "bg-transparent border-white/[0.08] text-neutral-500"
                       }`}
                     >
                       {member.isReady ? "Ready" : "Preparing"}
                     </span>
 
-                    {/* Change Drone Button (Self only) */}
                     {isCurrent && (
                       <Button
                         size="sm"
-                        variant="outline"
+                        variant="secondary"
                         onClick={() => setIsChangingDrone(true)}
-                        className="h-8 text-xs border-white/10 text-neutral-300 hover:text-white"
+                        leftIcon={<Settings2 className="w-3.5 h-3.5" />}
+                        className="cursor-pointer"
                       >
-                        Change Drone
+                        Aircraft
                       </Button>
                     )}
                   </div>
@@ -275,87 +392,86 @@ export function MultiplayerLobbyView({
           </div>
         </div>
 
-        {/* Right Col: Map Environment & Launch Controls */}
-        <div className="space-y-6">
-          {/* Map Selector */}
-          <div className="bg-[#0f1115] border border-white/10 rounded-2xl p-5 shadow-xl">
-            <div className="flex items-center gap-2 pb-3 border-b border-white/5 mb-4">
+        {/* Right Col: Your Spawn Location & Launch */}
+        <div className="space-y-4">
+          <div className="bg-[#0d0f13] border border-white/[0.08] rounded-xl p-5 space-y-4">
+            <div className="flex items-center gap-2 pb-3 border-b border-white/[0.07]">
               <MapPin className="w-4 h-4 text-[#FF5500]" />
-              <h3 className="text-sm font-bold text-white uppercase tracking-wider">
-                Flight Environment Map
+              <h3 className="text-xs font-bold text-white uppercase tracking-[0.15em]">
+                Your Spawn Location
               </h3>
             </div>
 
-            <div className="p-3 rounded-xl bg-black/40 border border-white/10 mb-4">
-              <div className="text-xs text-neutral-400 font-mono uppercase">Selected Biome</div>
-              <div className="text-base font-bold text-white mt-0.5">{selectedMapDef.name}</div>
-              <div className="text-[11px] text-[#FF5500] font-mono mt-0.5">
-                Category: {selectedMapDef.category}
-              </div>
+            <div>
+              <label className="text-[11px] font-bold uppercase tracking-wider text-neutral-400 block mb-1.5">
+                Selected Dropzone
+              </label>
+              <select
+                value={myRegionId}
+                onChange={(e) => handleMyRegionChange(e.target.value)}
+                className="w-full h-10 bg-[#08090a] border border-white/[0.1] focus:border-[#FF5500] rounded-lg px-3 text-xs text-white outline-none transition-colors"
+              >
+                {MULTIPLAYER_MAPS.map((map) => (
+                  <option key={map.id} value={map.id}>
+                    {map.name} ({map.category})
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] text-neutral-500 mt-1.5">
+                Spawning at <strong className="text-neutral-300">{myMapDef.name}</strong> in the shared 3D world.
+              </p>
             </div>
 
-            {isHost ? (
-              <div>
-                <label className="text-xs text-neutral-400 block mb-1.5 font-semibold">
-                  Host Map Override
+            {isHost && (
+              <div className="pt-3 border-t border-white/[0.06]">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 block mb-1.5">
+                  Room Default Sector (Host)
                 </label>
                 <select
                   value={session.selectedMap}
-                  onChange={(e) => handleMapChange(e.target.value)}
-                  className="w-full bg-neutral-900 border border-white/10 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-[#FF5500]"
+                  onChange={(e) => handleHostDefaultMapChange(e.target.value)}
+                  className="w-full h-10 bg-[#08090a] border border-white/[0.1] focus:border-[#FF5500] rounded-lg px-3 text-xs text-neutral-300 outline-none transition-colors"
                 >
                   {MULTIPLAYER_MAPS.map((map) => (
                     <option key={map.id} value={map.id}>
-                      {map.name} ({map.category})
+                      {map.name}
                     </option>
                   ))}
                 </select>
               </div>
-            ) : (
-              <p className="text-xs text-neutral-500 font-mono">
-                Map environment is locked and coordinated by the session host.
-              </p>
             )}
           </div>
 
-          {/* Action Station */}
-          <div className="bg-[#0f1115] border border-white/10 rounded-2xl p-5 shadow-xl space-y-3">
-            {/* Ready Toggle */}
+          <div className="bg-[#0d0f13] border border-white/[0.08] rounded-xl p-5 space-y-3">
             <Button
               onClick={handleToggleReady}
-              variant="outline"
-              className={`w-full h-11 text-xs font-bold uppercase tracking-wider border cursor-pointer ${
-                currentMember?.isReady
-                  ? "bg-[#00FFAA]/10 border-[#00FFAA]/40 text-[#00FFAA] hover:bg-[#00FFAA]/20"
-                  : "bg-white/5 border-white/10 text-white hover:bg-white/10"
-              }`}
+              variant="secondary"
+              size="sm"
+              className="w-full cursor-pointer"
             >
-              {currentMember?.isReady ? (
-                <>
-                  <Check className="w-4 h-4 mr-1.5" /> You Are Ready (Click to Cancel)
-                </>
-              ) : (
-                "Mark as Ready"
-              )}
+              {currentMember?.isReady ? "Ready (Click to Pause)" : "Mark as Ready"}
             </Button>
 
-            {/* Host Launch Button */}
-            {isHost && (
+            {(isHost || session.status === "AIRBORNE") && (
               <Button
-                onClick={handleStartFlight}
-                className="w-full h-12 bg-[#FF5500] hover:bg-[#e04b00] text-white font-black text-xs uppercase tracking-wider shadow-[0_0_20px_rgba(255,85,0,0.3)] cursor-pointer"
+                onClick={handleEnterAirspace}
+                variant="primary"
+                size="md"
+                className="w-full cursor-pointer"
+                leftIcon={<Play className="w-4 h-4 fill-current" />}
               >
-                <Play className="w-4 h-4 mr-1.5 fill-current" /> Launch Flight Session
+                {session.status === "AIRBORNE" ? "Enter Active Airspace" : "Launch Flight"}
               </Button>
             )}
 
-            {/* Leave Room Button */}
             <Button
               onClick={handleLeave}
-              variant="ghost"
-              className="w-full h-9 text-xs text-neutral-400 hover:text-red-400 hover:bg-red-500/10"
+              variant="outline"
+              size="sm"
+              className="w-full cursor-pointer"
+              leftIcon={<LogOut className="w-3.5 h-3.5" />}
             >
-              <LogOut className="w-3.5 h-3.5 mr-1.5" /> Leave Lobby
+              Leave Room
             </Button>
           </div>
         </div>
