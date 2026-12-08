@@ -59,6 +59,7 @@ flowchart TD
     subgraph UI_Layer["Frontend & UI Layer (React 19 / Next.js 15)"]
         UI_Dash["Hangar & Fleet Dashboard (/dashboard)"]
         UI_Config["Digital Twin Configurator (/configure)"]
+        UI_Mode["Flight Mode Selector (/mode)"]
         UI_Multi["Multiplayer Squadron Lobby (/multiplayer)"]
         UI_Admin["Admin Operations Deck (/admin)"]
         UI_Profile["Pilot Profile & Fleet Manager (/profile)"]
@@ -156,13 +157,13 @@ flowchart TD
 
 ---
 
-### Module 5: Room-Scoped Multiplayer Lobby & Squadron Airspace
-- **Location**: `src/app/multiplayer/page.tsx`, `src/components/multiplayer/`, `src/lib/multiplayer/session-coordinator.ts`, `src/components/simulator/multiplayer/remote-drone-manager.ts`
+### Module 5: Mode Selection, Persistent Multiplayer & LAN Airspace
+- **Location**: `src/app/mode/page.tsx`, `src/app/multiplayer/page.tsx`, `src/app/api/multiplayer/`, `src/components/multiplayer/`, `src/lib/multiplayer/session-coordinator.ts`, `src/components/simulator/multiplayer/remote-drone-manager.ts`
 - **Capabilities**:
-  - Create or join sessions with **6-character room codes** (up to multi-pilot squadrons).
-  - Pre-flight **Squadron Lobby** with airframe selection (`drone-selection-view.tsx`), host map override across the 6 Indian regions, member readiness toggles, and synchronized airborne launch (`/fly?drone=...&region=...&room=...`).
-  - Dual transport via **Firestore** (`multiplayer_rooms/{roomCode}/players`) for cross-device flight and **`BroadcastChannel`** (`drone_pilot_airspace_<roomCode>`) for sub-millisecond local multi-tab testing.
-  - Renders remote aircraft, optional swarm followers (`droneQuantity`), crash states (`isCrashed`), and exposes forward-cone (`<= 30m`) peer targets for HUD tracking.
+  - Dedicated **`/mode`** flow separating **Single Player** (`/environment`) and **Multiplayer** (`/multiplayer`) right after aircraft configuration.
+  - Create or join **permanent Public or password-protected Private rooms** (`/api/multiplayer/rooms` + `data/multiplayer-rooms.json`), select independent aircraft and per-pilot starting dropzones, and share invite links (`Share2`).
+  - Triple transport via **Firestore** (`multiplayer_rooms/{roomCode}/players`), **LAN Airspace Relay** (`/api/multiplayer/airspace/[roomCode]`), and **`BroadcastChannel`** (`drone_pilot_airspace_<roomCode>`) for cross-tab and cross-Wi-Fi flight.
+  - Renders remote aircraft, optional swarm followers (`droneQuantity`), crash states (`isCrashed`), teammate targeting on `IslandMapModal`, and forward-cone (`<= 30m`) peer targets for HUD tracking.
 
 ---
 
@@ -331,7 +332,8 @@ flowchart LR
 ```
 
 ### Current Verification & Health Summary
-- **Next.js Production Routes**: 22 routes compiled and verified.
-- **Automated Test Suites**: Admin Dashboard (`5/5`), Multiplayer Coordinator (`7/7`), Dataset Generation (`18/18`), and Landing Assist FSM (`68/68`) all passing.
+- **Next.js App Router Routes**: 27 route entrypoints (17 pages + 10 API endpoints).
+- **Automated Test Suites**: Admin Dashboard (`5/5`), Multiplayer Coordinator (`7/7`), Dataset Generation (`18/18`), and Landing Assist FSM (`68/68`) all passing; `tsc --noEmit` exits with `0` errors.
 - **Physics & AI Frequencies**: 60 Hz Physics Solver / 20 Hz Telemetry HUD / 10 Hz In-Browser ONNX Inference.
+- **Visual & Terrain Polish (`8ea8ca2`)**: Procedural PBR asphalt/concrete textures (`world-materials.ts`), ACES Filmic tone mapping, safe terrain spawn elevation (`actualGroundY + 1.5`), and scaled pilot nameplates.
 - **Deployment Mode**: Production server bound to `0.0.0.0:3000` for instant LAN access.

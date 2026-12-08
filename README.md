@@ -1,57 +1,80 @@
 # DRONE PILOT
 
-DRONE PILOT is an educational Digital Twin platform and high-fidelity 6-DoF drone flight simulator running directly in the browser. It bridges the gap between aeronautical theory and practical operation, allowing users to configure aircraft geometry, inject hardware faults, manipulate environmental physics, and analyze real-time telemetry.
+**DRONE PILOT** is a browser-native UAV Digital Twin platform, deterministic 6-DoF flight simulator, persistent multiplayer squadron system, RBAC admin console, and in-browser AI Vision precision landing testbed built with Next.js 15, React 19, Three.js, ONNX Runtime Web, and Firebase.
+
+---
 
 ## Core Capabilities
 
-- **Canonical Digital Twin Configuration**: Design and save Quadcopter, Hexacopter, and Octocopter configurations, specifying motor RPM limits, payload mass, battery capacity, and sensor health.
-- **Authoritative 6-DoF Physics Engine**: A deterministic flight dynamics model written in pure JavaScript that runs at a strict 60 FPS without relying on third-party black-box engines like Ammo or Cannon.
-- **Dynamic Environmental Physics**: Real-time manipulation of wind, turbulence, and air density (temperature) which actively disturb the aircraft's physical state.
-- **Flight Coach & Educational System**: Real-time evaluation of objectives (e.g., hover stability, payload tests, motor failure recovery) driven by an isolated Scenario Engine.
-- **Telemetry & Analysis**: Bounded post-flight debriefing and live Heads-Up Display (HUD) displaying positional, battery, and diagnostic data.
-- **External Simulator Readiness**: Architecture explicitly designed to decouple the UI from internal physics, laying the foundation for future connections to PX4 Autopilot or Gazebo (via robust Adapter interfaces).
+- **Canonical Digital Twin Configurator (`/configure`, `/configure/edit`):** Design and persist Quadcopter, Hexacopter, and Octacopter twins with motor KV, propeller diameter/pitch, ESC ratings, 3S–6S LiPo capacity, and payload mass.
+- **Authoritative 6-DoF Flight Simulator (`/fly`):** Runs a fixed-timestep **60 Hz** rigid-body flight dynamics solver in TypeScript, decoupled from the **20 Hz** React Avionics HUD, with PBR procedural terrain/runway textures, ACES Filmic tone mapping, ground effect, LiPo voltage sag, and live fault injection.
+- **Localized Indian Aerospace Sectors (`/environment`):** Fly across Yelahanka Flight Academy, Konkan Coastal Bluffs, Cyberabad Tech Metropolis, Nhava Sheva Cargo Port (JNPT), Sahyadri Western Ghats Range, Dandeli Reserve Forest, and Kaveri River & Gorge.
+- **Mode Routing & Persistent Multiplayer (`/mode`, `/multiplayer`):** Create or join permanent Public or password-protected Private rooms, select independent aircraft and starting dropzones, share invite links, and fly together via `BroadcastChannel`, LAN HTTP relay (`/api/multiplayer/airspace/[roomCode]`), and Firebase Firestore (`multiplayer_rooms`).
+- **In-Browser AI Vision Precision Landing (`/fly`, `/dataset-capture`):** Executes a trained ResNeXt-50 ONNX model (`onnxruntime-web` WASM) at **10 Hz** on an offscreen `224×224` downward nadir camera (`V` HUD, `SCOPE` feed, `K` guarded Landing Assist FSM with instant manual override) plus synthetic dataset capture over all 9 helipads.
+- **RBAC Admin Operations Deck & Pilot Profile (`/admin`, `/profile`):** Server-verified admin user management and pilot dossier inspection (`/api/admin/*`) alongside a pilot profile/fleet portal using Firebase `verifyBeforeUpdateEmail`.
+- **Commercial Fail-Safes & Post-Flight Analytics:** Low-battery RTL (`R`), 3D geo-fence containment, TCAS proximity warnings, wake downwash turbulence, `FlightCoachPanel`, and `PostFlightReportModal` (SVG telemetry charts, Part 107 audit, CSV export).
+- **HPC C++17 & Python Physics Core (`hpc/`):** Standalone C++ and Python Monte Carlo simulation engines.
+
+---
 
 ## Technology Stack
 
-- **Framework**: Next.js 15 (React 19)
-- **3D Rendering**: Three.js (@react-three/fiber, @react-three/drei)
-- **Styling**: Tailwind CSS
-- **Persistence**: Firebase Firestore (Authentication & Data) / LocalStorage Fallback
-- **State Management**: React Context, Refs, and pure class-based Singletons (for physics)
+- **Framework:** Next.js 15 (`react@19`, TypeScript)
+- **3D Rendering:** Three.js (`three`)
+- **AI / ML Inference:** ONNX Runtime Web (`onnxruntime-web`)
+- **Styling:** Tailwind CSS
+- **Auth & Persistence:** Firebase (`firebase`, `firebase-admin@^13.6.1`), Firestore REST (`src/lib/firebase/firestore-rest.ts`), LAN JSON room/pilot registries, and `localStorage` fallback
+
+---
 
 ## Setup & Local Development
 
-1. **Install Dependencies**:
+1. **Install Dependencies:**
    ```bash
    npm install
    ```
 
-2. **Environment Variables**:
-   Create a `.env.local` file with your Firebase configuration. See `.env.example` for the required keys.
+2. **Environment Variables (`.env.local`):**
    - `NEXT_PUBLIC_FIREBASE_API_KEY`
    - `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`
    - `NEXT_PUBLIC_FIREBASE_PROJECT_ID`
    - `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET`
    - `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID`
    - `NEXT_PUBLIC_FIREBASE_APP_ID`
+   - *(Optional, Server Admin SDK)* `FIREBASE_SERVICE_ACCOUNT_JSON`, `ADMIN_EMAILS`
+   - *(Optional, External ONNX Model URL)* `NEXT_PUBLIC_MODEL_URL`, `MODEL_SOURCE_URL`
 
-3. **Start Development Server**:
+3. **ONNX Vision Model Setup (Optional for AI Landing Assist):**
+   Place `precision_landing_resnext50.onnx` in `public/models/` (gitignored due to GitHub's 100 MB limit) and verify its SHA-256 checksum:
+   ```bash
+   node scripts/setup_model.mjs --verify
+   ```
+   *(Manual flight, physics, multiplayer, and admin modules work 100% independently without the model binary.)*
+
+4. **Start Development or Production Server:**
    ```bash
    npm run dev
-   ```
-
-4. **Production Build**:
-   ```bash
+   # or production build + LAN server:
    npm run build
-   npm start
+   npx next start -H 0.0.0.0 -p 3000
    ```
 
-## Architecture Overview
+5. **Run Automated Test Suites:**
+   ```bash
+   npx tsc --noEmit
+   npx tsx src/__tests__/admin-dashboard.test.ts
+   npx tsx src/__tests__/multiplayer-coordinator.test.ts
+   npx tsx src/__tests__/dataset-generation.test.ts
+   npx tsx src/__tests__/landing-assist.test.ts
+   ```
 
-The system strictly decouples **React Rendering (UI)** from the **6-DoF Physics Loop**. React is driven by a throttled 20Hz telemetry broadcast, ensuring the 60Hz physics solver remains deterministic and computationally lightweight.
+---
 
-For detailed architecture documentation, see [FINAL_ARCHITECTURE.md](./docs/FINAL_ARCHITECTURE.md).
+## Documentation
 
-## Future Work
-
-Currently, Drone Pilot serves as an educational internal simulation. The interface layers for external adapters (`PX4SimulationAdapter` and `GazeboSimulationAdapter`) are fully stubbed and architecturally ready, but live network bindings (e.g., `rosbridge`, `mavlink2rest`) are left as future extensions.
+- [FINAL_PROJECT_REPORT.md](./FINAL_PROJECT_REPORT.md) — Complete system & feature report
+- [PROJECT_STATUS_FINAL.md](./PROJECT_STATUS_FINAL.md) — Current implementation status
+- [PROJECT_IMPROVEMENTS_REVIEW.md](./PROJECT_IMPROVEMENTS_REVIEW.md) — UI, Admin, Multiplayer & LAN improvements review
+- [INTEGRATION_CHANGELOG.md](./INTEGRATION_CHANGELOG.md) — Detailed integration log for Multiplayer, Admin Deck & AI Vision
+- [MID_REVIEW.md](./MID_REVIEW.md) — Mid-review technical guide & viva dossier
+- [HPC_INTEGRATION_ARCHITECTURE.md](./HPC_INTEGRATION_ARCHITECTURE.md) — C++ & Python HPC physics architecture
