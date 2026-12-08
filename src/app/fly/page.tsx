@@ -13,13 +13,14 @@ import { DroneDigitalTwinConfiguration, DroneCategory } from "@/types/drone-digi
 
 export default function FlyPage() {
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const [selectedDrone, setSelectedDrone] = useState<DroneModel | null>(null);
   const [initialConfig, setInitialConfig] = useState<DroneDigitalTwinConfiguration | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
+    if (authLoading) return;
     let isMounted = true;
     const init = async () => {
       try {
@@ -67,7 +68,7 @@ export default function FlyPage() {
     };
     init();
     return () => { isMounted = false; };
-  }, [user]);
+  }, [user, authLoading]);
 
   const handleExitToDashboard = () => {
     router.push("/dashboard");

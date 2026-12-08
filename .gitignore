@@ -26,6 +26,15 @@ yarn-error.log*
 .env*.local
 .env
 
+# large machine learning model checkpoints (> 100 MB)
+models/*.pt
+models/*.onnx
+public/models/*.onnx
+public/models/*.onnx.data
+*.onnx
+*.onnx.bak
+*.pt
+
 # vercel
 .vercel
 

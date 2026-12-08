@@ -6,7 +6,7 @@
 
 import { RemotePlayerState, MultiplayerPacket, ConnectionStatus, sanitizeRemotePlayerState } from "./multiplayer-types";
 import { TelemetryState } from "../simulation/types";
-import { db, isFirebaseConfigured } from "../firebase/client";
+import { auth, db, isFirebaseConfigured } from "../firebase/client";
 import {
   collection,
   doc,
@@ -14,6 +14,8 @@ import {
   deleteDoc,
   onSnapshot,
   type Unsubscribe,
+  type CollectionReference,
+  type DocumentReference,
 } from "firebase/firestore";
 
 export class MultiplayerClient {
@@ -24,6 +26,7 @@ export class MultiplayerClient {
   public helipadId = "training-alpha";
   public status: ConnectionStatus = "LOCAL";
   public airframeType = "quadcopter";
+  public roomCode: string | null = null;
 
   private channel: BroadcastChannel | null = null;
   private firestoreUnsubscribe: Unsubscribe | null = null;
@@ -42,13 +45,47 @@ export class MultiplayerClient {
     callsign?: string,
     regionId = "training",
     onUpdate?: (players: RemotePlayerState[]) => void,
-    onStatus?: (status: ConnectionStatus) => void
+    onStatus?: (status: ConnectionStatus) => void,
+    roomCode?: string
   ) {
     this.localPlayerId = "pilot_" + Math.random().toString(36).substring(2, 8);
     this.callsign = callsign || "EAGLE-" + Math.floor(10 + Math.random() * 90);
     this.regionId = regionId;
     this.onPlayersUpdated = onUpdate;
     this.onStatusChanged = onStatus;
+
+    if (roomCode) {
+      this.roomCode = roomCode.toUpperCase();
+    } else if (typeof window !== "undefined") {
+      const urlRoom = new URLSearchParams(window.location.search).get("room");
+      if (urlRoom) {
+        this.roomCode = urlRoom.toUpperCase();
+      }
+    }
+  }
+
+  public getAirspaceChannelName(): string {
+    return this.roomCode ? `drone_pilot_airspace_${this.roomCode}` : "drone_pilot_airspace";
+  }
+
+  public getAirspaceCollectionName(): string {
+    return this.roomCode ? `multiplayer_rooms/${this.roomCode}/players` : "active_airspace";
+  }
+
+  private getAirspaceCollectionRef(): CollectionReference | null {
+    if (!db) return null;
+    if (this.roomCode) {
+      return collection(db, "multiplayer_rooms", this.roomCode, "players");
+    }
+    return collection(db, "active_airspace");
+  }
+
+  private getAirspaceDocRef(): DocumentReference | null {
+    if (!db || !this.localPlayerId) return null;
+    if (this.roomCode) {
+      return doc(db, "multiplayer_rooms", this.roomCode, "players", this.localPlayerId);
+    }
+    return doc(db, "active_airspace", this.localPlayerId);
   }
 
   public setStatus(newStatus: ConnectionStatus): void {
@@ -80,7 +117,7 @@ export class MultiplayerClient {
     // 1. Local BroadcastChannel for instant local inter-tab communication
     if (typeof window !== "undefined" && "BroadcastChannel" in window) {
       try {
-        this.channel = new BroadcastChannel("drone_pilot_airspace");
+        this.channel = new BroadcastChannel(this.getAirspaceChannelName());
         this.channel.onmessage = (event) => {
           this.handlePacket(event.data);
         };
@@ -99,46 +136,52 @@ export class MultiplayerClient {
     // 2. Global Cloud Airspace via Firebase Firestore (Multi-device/multi-computer)
     if (db && isFirebaseConfigured()) {
       try {
-        const airspaceCol = collection(db, "active_airspace");
-        this.firestoreUnsubscribe = onSnapshot(
-          airspaceCol,
-          (snapshot) => {
-            const now = Date.now();
-            let changed = false;
+        const airspaceCol = this.getAirspaceCollectionRef();
+        if (airspaceCol) {
+          this.firestoreUnsubscribe = onSnapshot(
+            airspaceCol,
+            (snapshot) => {
+              const now = Date.now();
+              let changed = false;
 
-            snapshot.docChanges().forEach((change) => {
-              const id = change.doc.id;
-              if (id === this.localPlayerId) return;
+              snapshot.docChanges().forEach((change) => {
+                const id = change.doc.id;
+                if (id === this.localPlayerId) return;
 
-              if (change.type === "removed") {
-                if (this.remotePlayers.delete(id)) {
-                  changed = true;
-                }
-              } else {
-                const raw = change.doc.data();
-                const sanitized = sanitizeRemotePlayerState(raw);
-                if (sanitized && sanitized.regionId === this.regionId && now - sanitized.lastUpdate < 8000) {
-                  const existing = this.remotePlayers.get(id);
-                  if (!existing || sanitized.sequenceNumber >= existing.sequenceNumber) {
-                    this.remotePlayers.set(id, sanitized);
+                if (change.type === "removed") {
+                  if (this.remotePlayers.delete(id)) {
                     changed = true;
                   }
+                } else {
+                  const raw = change.doc.data();
+                  const sanitized = sanitizeRemotePlayerState(raw);
+                  if (
+                    sanitized &&
+                    (this.roomCode || sanitized.regionId === this.regionId) &&
+                    now - sanitized.lastUpdate < 8000
+                  ) {
+                    const existing = this.remotePlayers.get(id);
+                    if (!existing || sanitized.sequenceNumber >= existing.sequenceNumber) {
+                      this.remotePlayers.set(id, sanitized);
+                      changed = true;
+                    }
+                  }
                 }
-              }
-            });
+              });
 
-            if (changed) {
-              this.notifyUpdate();
+              if (changed) {
+                this.notifyUpdate();
+              }
+              this.setStatus("CONNECTED");
+            },
+            (err) => {
+              console.warn("Firestore airspace subscription warning (falling back to local channel):", err);
+              this.setStatus("LOCAL");
             }
-            this.setStatus("CONNECTED");
-          },
-          (err) => {
-            console.warn("Firestore airspace subscription warning (falling back to local channel):", err);
-            this.setStatus("LOCAL");
-          }
-        );
-        this.isConnected = true;
-        this.setStatus("CONNECTED");
+          );
+          this.isConnected = true;
+          this.setStatus("CONNECTED");
+        }
       } catch (err) {
         console.warn("Failed to subscribe to cloud airspace:", err);
       }
@@ -154,8 +197,8 @@ export class MultiplayerClient {
   }
 
 
-  public sendTelemetry(telemetry: TelemetryState, dt = 0.016) {
-    this.updateLocalState(telemetry, this.airframeType, this.regionId, this.helipadId, dt);
+  public sendTelemetry(telemetry: TelemetryState, dt = 0.016, droneQuantity = 1) {
+    this.updateLocalState(telemetry, this.airframeType, this.regionId, this.helipadId, dt, droneQuantity);
   }
 
   public disconnect() {
@@ -168,8 +211,8 @@ export class MultiplayerClient {
     // Remove document from Firestore
     if (db && isFirebaseConfigured() && this.localPlayerId) {
       try {
-        const docRef = doc(db, "active_airspace", this.localPlayerId);
-        deleteDoc(docRef).catch(() => {});
+        const docRef = this.getAirspaceDocRef();
+        if (docRef) deleteDoc(docRef).catch(() => {});
       } catch {
         // Ignore during tear down
       }
@@ -196,16 +239,20 @@ export class MultiplayerClient {
     droneId: string,
     regionId: string,
     helipadId: string,
-    dt: number
+    dt: number,
+    droneQuantity = 1
   ) {
     if (!this.isConnected) return;
 
     this.localSequence++;
 
+    const ownerUid = auth?.currentUser?.uid;
     const state: RemotePlayerState = {
       playerId: this.localPlayerId,
+      ...(ownerUid ? { ownerUid } : {}),
       callsign: this.callsign,
       droneId,
+      droneQuantity,
       droneType: this.airframeType,
       airframeType: this.airframeType,
       regionId,
@@ -220,21 +267,21 @@ export class MultiplayerClient {
       sequenceNumber: this.localSequence,
     };
 
-    // 1. Fast local broadcast (20Hz)
+    // 1. Fast local broadcast (25Hz)
     this.broadcastTimer += dt;
     if (this.broadcastTimer >= this.broadcastInterval) {
       this.broadcastTimer = 0;
       this.sendPacket("STATE", state);
     }
 
-    // 2. Cloud Firestore broadcast (~7Hz)
+    // 2. Cloud Firestore broadcast (~2.8Hz)
     this.cloudSyncTimer += dt;
     if (this.cloudSyncTimer >= this.cloudSyncInterval) {
       this.cloudSyncTimer = 0;
       if (db && isFirebaseConfigured()) {
         try {
-          const docRef = doc(db, "active_airspace", this.localPlayerId);
-          setDoc(docRef, state, { merge: true }).catch(() => {});
+          const docRef = this.getAirspaceDocRef();
+          if (docRef) setDoc(docRef, state, { merge: true }).catch(() => {});
         } catch {
           // Ignore transient network errors
         }
@@ -275,7 +322,7 @@ export class MultiplayerClient {
 
     if (packet.type === "STATE") {
       const sanitized = sanitizeRemotePlayerState(packet.data);
-      if (sanitized && sanitized.regionId === this.regionId) {
+      if (sanitized && (this.roomCode || sanitized.regionId === this.regionId)) {
         const existing = this.remotePlayers.get(packet.playerId);
         if (!existing || sanitized.sequenceNumber >= existing.sequenceNumber) {
           this.remotePlayers.set(packet.playerId, sanitized);

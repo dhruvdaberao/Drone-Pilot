@@ -4,6 +4,9 @@ import { RemotePlayerState } from "@/lib/multiplayer/multiplayer-types";
 interface RemoteDroneInstance {
   group: THREE.Group;
   rotors: THREE.Group[];
+  followers: THREE.Group[];
+  followerRotors: THREE.Group[][];
+  callsign: string;
   targetPos: THREE.Vector3;
   targetRot: THREE.Euler;
   currentPos: THREE.Vector3;
@@ -26,6 +29,11 @@ export class RemoteDroneManager {
     for (const [id, instance] of this.drones.entries()) {
       if (!activeIds.has(id)) {
         this.group.remove(instance.group);
+        if (instance.followers) {
+          for (const f of instance.followers) {
+            this.group.remove(f);
+          }
+        }
         this.drones.delete(id);
       }
     }
@@ -77,7 +85,57 @@ export class RemoteDroneManager {
           r.rotation.y += rpmSpeed * dt;
         }
       }
+
+      // 3. Update remote player's swarm followers at guaranteed formation distance
+      const rpmSpeed = p.isCrashed ? 0 : (p.rotorRpmPercent / 100) * 45;
+      const targetFollowerCount = Math.max(0, Math.min(8, (p.droneQuantity || 1) - 1));
+      while (instance.followers.length < targetFollowerCount) {
+        const followerIdx = instance.followers.length + 2;
+        const follower = this.createRemoteDroneMesh(`${p.callsign} #${followerIdx}`, p.droneType || p.airframeType);
+        instance.followers.push(follower.group);
+        instance.followerRotors.push(follower.rotors);
+        this.group.add(follower.group);
+      }
+
+      for (let i = 0; i < instance.followers.length; i++) {
+        const fGroup = instance.followers[i];
+        if (i < targetFollowerCount) {
+          fGroup.visible = true;
+          const rank = Math.floor(i / 2) + 1;
+          const side = i % 2 === 0 ? -1 : 1;
+          const lat = 4.5 * rank * side;
+          const lon = 3.5 * rank;
+          const yaw = instance.currentRot.y;
+          const fdx = Math.cos(yaw) * lat - Math.sin(yaw) * lon;
+          const fdz = Math.sin(yaw) * lat + Math.cos(yaw) * lon;
+
+          fGroup.position.set(
+            instance.currentPos.x + fdx,
+            instance.currentPos.y,
+            instance.currentPos.z + fdz
+          );
+          fGroup.rotation.copy(instance.currentRot);
+
+          for (const r of instance.followerRotors[i]) {
+            r.rotation.y += rpmSpeed * dt;
+          }
+        } else {
+          fGroup.visible = false;
+        }
+      }
     }
+  }
+
+  public getRemoteTargets(): Array<{ id: string; label: string; position: THREE.Vector3 }> {
+    const list: Array<{ id: string; label: string; position: THREE.Vector3 }> = [];
+    for (const [id, inst] of this.drones.entries()) {
+      list.push({
+        id: `remote_${id}`,
+        label: inst.callsign,
+        position: inst.group.position,
+      });
+    }
+    return list;
   }
 
 
@@ -302,6 +360,9 @@ export class RemoteDroneManager {
     return {
       group,
       rotors,
+      followers: [],
+      followerRotors: [],
+      callsign,
       targetPos: new THREE.Vector3(),
       targetRot: new THREE.Euler(),
       currentPos: new THREE.Vector3(),

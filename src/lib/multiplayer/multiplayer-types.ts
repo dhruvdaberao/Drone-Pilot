@@ -8,8 +8,10 @@ export type ConnectionStatus = "LOCAL" | "CONNECTED" | "RECONNECTING" | "OFFLINE
 
 export interface RemotePlayerState {
   playerId: string;
+  ownerUid?: string;
   callsign: string;
   droneId: string;
+  droneQuantity?: number;
   droneType?: string;
   airframeType?: string;
   configVersion?: string;
@@ -59,8 +61,10 @@ export function sanitizeRemotePlayerState(raw: any): RemotePlayerState | null {
 
   return {
     playerId: String(raw.playerId).substring(0, 36),
+    ownerUid: typeof raw.ownerUid === "string" ? raw.ownerUid.substring(0, 128) : undefined,
     callsign: cleanCallsign,
     droneId: String(raw.droneId || "drone").substring(0, 36),
+    droneQuantity: typeof raw.droneQuantity === "number" ? Math.max(1, Math.min(9, Math.round(raw.droneQuantity))) : 1,
     droneType: raw.droneType ? String(raw.droneType).substring(0, 36) : "quadcopter",
     airframeType: raw.airframeType ? String(raw.airframeType).substring(0, 36) : "quadcopter",
     configVersion: raw.configVersion ? String(raw.configVersion).substring(0, 10) : "1.0",

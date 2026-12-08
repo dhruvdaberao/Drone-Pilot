@@ -299,3 +299,22 @@ export async function updatePilotEmail(
     throw err;
   }
 }
+
+/**
+ * Retrieve the active Firebase ID token (JWT) for the authenticated pilot,
+ * or the mock/local token when operating in offline/local mode.
+ */
+export async function getAuthIdToken(forceRefresh: boolean = false): Promise<string | null> {
+  if (isFirebaseConfigured() && auth && auth.currentUser) {
+    return auth.currentUser.getIdToken(forceRefresh);
+  }
+  if (typeof window !== "undefined") {
+    const localToken = localStorage.getItem("drone_pilot_local_jwt");
+    if (localToken) return localToken;
+    const mock = getStoredMockUser();
+    if (mock) {
+      return `mock-token-${mock.uid}-${mock.email || "pilot@dronepilot.io"}`;
+    }
+  }
+  return null;
+}

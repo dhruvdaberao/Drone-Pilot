@@ -47,6 +47,17 @@ service cloud.firestore {
       allow delete: if true;
     }
 
+    // 2b. Room-Scoped Multiplayer Airspace (Lobby Sessions)
+    match /multiplayer_rooms/{roomCode}/players/{playerId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && (
+        request.resource.data.position.y >= 0 &&
+        request.resource.data.position.y <= 2000 &&
+        request.resource.data.playerId == playerId
+      );
+      allow delete: if isAuthenticated();
+    }
+
     // 3. Shared Collaborative Simulation Sessions (Instructor / Student)
     match /simulation_sessions/{sessionId} {
       allow read: if isAuthenticated();

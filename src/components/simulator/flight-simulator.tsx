@@ -34,6 +34,9 @@ import { FlightReplayModal } from "./replay/flight-replay-modal";
 import { PhysicsDebugHUD } from "./debug/physics-debug-hud";
 import { CrashReviveOverlay } from "./crash-revive-overlay";
 import { RemoteDroneManager } from "./multiplayer/remote-drone-manager";
+import { BrowserInferenceEngine, VisionDetectionResult } from "@/lib/vision/browser-inference";
+import { LandingAssistController, LandingAssistStatus } from "@/lib/vision/landing-assist-fsm";
+import { VisionLandingOverlay } from "./vision/vision-landing-overlay";
 import { SpawnSystem } from "@/lib/world/spawn-system";
 import { SpawnConfiguration } from "@/lib/world/world-types";
 import { HELIPADS } from "@/lib/world/helipad-definitions";
@@ -288,6 +291,44 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
   const [replayFrames, setReplayFrames] = useState<ReplayFrame[]>([]);
   const [analysisReport, setAnalysisReport] = useState<FlightAnalysisReport | null>(null);
   const [physicsDebug, setPhysicsDebug] = useState<PhysicsDebugTelemetry | null>(null);
+
+  // Phase E: AI Vision & Precision Landing Assist State
+  const inferenceEngineRef = useRef<BrowserInferenceEngine | null>(null);
+  const landingAssistControllerRef = useRef<LandingAssistController>(new LandingAssistController());
+  const [isLandingAssistEnabled, setIsLandingAssistEnabled] = useState(false);
+  const isLandingAssistEnabledRef = useRef(false);
+  const [visionDetection, setVisionDetection] = useState<VisionDetectionResult>({
+    status: "IDLE",
+    confidence: 0,
+    isDetected: false,
+    center: { u: 0.5, v: 0.5, pixelX: 112, pixelY: 112 },
+    bbox: { xMin: 0.35, yMin: 0.35, xMax: 0.65, yMax: 0.65 },
+    predictedScene: "Field",
+    sceneConfidence: 0,
+    latencyMs: 0,
+    timestampMs: 0,
+  });
+  const [landingAssistStatus, setLandingAssistStatus] = useState<LandingAssistStatus>({
+    state: "DISABLED",
+    isActive: false,
+    confidence: 0,
+    centerErrorNorm: { du: 0, dv: 0 },
+    targetLossTimerSeconds: 0,
+    altitudeAglMeters: 1.445,
+    lastCommand: { pitch: 0, roll: 0, throttle: 0 },
+    abortReason: null,
+  });
+  const [aiTargets, setAiTargets] = useState<Array<{ id: string; label: string; distanceM: number; screenX: number; screenY: number }>>([]);
+  const prevAiTargetsCountRef = useRef(0);
+
+  const handleToggleLandingAssist = useCallback(() => {
+    setIsLandingAssistEnabled((prev) => {
+      const next = !prev;
+      isLandingAssistEnabledRef.current = next;
+      landingAssistControllerRef.current.setEnabled(next);
+      return next;
+    });
+  }, []);
 
   // Environment State
   const [envState, setEnvState] = useState<EnvironmentState>({
@@ -891,7 +932,8 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
     scene.add(remoteDroneMgr.group);
     remoteDroneManagerRef.current = remoteDroneMgr;
 
-    // Connect to room network with connection status tracking
+    // Connect to room network with connection status tracking (room-scoped if ?room= is present)
+    const roomParam = urlParams?.get("room") || undefined;
     const mpClient = new MultiplayerClient(
       callsign,
       spawnConfig.regionId,
@@ -901,7 +943,8 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
       },
       (status) => {
         setConnectionStatus(status);
-      }
+      },
+      roomParam
     );
     mpClient.setAirframeType(dtConfig.airframe.frameType || droneDef.type);
     mpClient.connect();
@@ -1021,6 +1064,9 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
       if (e.code === "KeyR") {
         physics.triggerRTL();
       }
+      if (e.code === "KeyK") {
+        handleToggleLandingAssist();
+      }
     };
 
     const onWheel = (e: WheelEvent) => {
@@ -1035,6 +1081,13 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
     domEl.addEventListener("dblclick", onDblClick);
     domEl.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("keydown", onGlobalKeyDown);
+
+    // Initialize Phase E Vision Inference Engine
+    const visionEngine = new BrowserInferenceEngine(100);
+    inferenceEngineRef.current = visionEngine;
+    visionEngine.initOffscreenRenderer();
+    const targetModelUrl = process.env.NEXT_PUBLIC_MODEL_URL || "/models/precision_landing_resnext50.onnx";
+    visionEngine.loadModel(targetModelUrl);
 
     // 12. ANIMATION & SIMULATION LOOP
     let animationId: number;
@@ -1079,8 +1132,47 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
         setCameraMode(chaseCam.cycleMode());
       }
 
-      // Step Physics via Canonical Simulation Clock (Fixed-Timestep Accumulator)
+      // Generate baseline telemetry for state estimation
       let curTelemetry = physics.generateTelemetry();
+
+      // Phase E: Vision Inference & Guarded Landing Assist Integration
+      if (inferenceEngineRef.current) {
+        const detection = inferenceEngineRef.current.processFrame(
+          scene,
+          { x: physics.posX, y: physics.posY, z: physics.posZ },
+          {
+            pitchDeg: physics.pitch * (180 / Math.PI),
+            rollDeg: physics.roll * (180 / Math.PI),
+            yawDeg: physics.yaw * (180 / Math.PI),
+          }
+        );
+
+        const assistedInput = landingAssistControllerRef.current.step(
+          input,
+          curTelemetry,
+          detection,
+          dt
+        );
+
+        // Only apply AI guidance if pilot explicitly opted in
+        if (isLandingAssistEnabledRef.current) {
+          if (!landingAssistControllerRef.current.getIsEnabled()) {
+            // FSM disengaged (e.g. manual pilot stick override or go-around completion)
+            isLandingAssistEnabledRef.current = false;
+            setIsLandingAssistEnabled(false);
+          } else {
+            input.pitch = assistedInput.pitch;
+            input.roll = assistedInput.roll;
+            input.throttle = assistedInput.throttle;
+            input.hoverHold = assistedInput.hoverHold;
+          }
+          if (landingAssistControllerRef.current.getState() === "COMPLETE") {
+            physics.isArmed = false;
+          }
+        }
+      }
+
+      // Step Physics via Canonical Simulation Clock (Fixed-Timestep Accumulator)
       simClockRef.current.tick((fixedDt) => {
         curTelemetry = physics.update(input, fixedDt, remotePlayersRef.current);
         TelemetryBus.getInstance().publish(curTelemetry, fixedDt);
@@ -1126,6 +1218,45 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
       
       // Update Remote Drones in Airspace (with Dead Reckoning)
       remoteDroneMgr.update(remotePlayersRef.current, dt);
+
+      // AI Vision Peer Drone Target Detection (Forward Cone up to 30m)
+      if (Math.random() < 0.25) {
+        const targets: Array<{ id: string; label: string; distanceM: number; screenX: number; screenY: number }> = [];
+        const fwdX = -Math.sin(curTelemetry.rotation.yaw);
+        const fwdZ = -Math.cos(curTelemetry.rotation.yaw);
+
+        const remoteTargets = remoteDroneMgr.getRemoteTargets();
+        for (const rt of remoteTargets) {
+          const dx = rt.position.x - curTelemetry.position.x;
+          const dy = rt.position.y - curTelemetry.position.y;
+          const dz = rt.position.z - curTelemetry.position.z;
+          const dist = Math.hypot(dx, dy, dz);
+
+          if (dist > 0.5 && dist <= 30.0) {
+            const dot = (dx * fwdX + dz * fwdZ) / dist;
+            if (dot > 0.25) {
+              const proj = rt.position.clone().project(chaseCam.camera);
+              if (proj.z < 1) {
+                const sx = (proj.x * 0.5 + 0.5) * window.innerWidth;
+                const sy = (-proj.y * 0.5 + 0.5) * window.innerHeight;
+                if (sx >= 10 && sx <= window.innerWidth - 10 && sy >= 10 && sy <= window.innerHeight - 10) {
+                  targets.push({
+                    id: rt.id,
+                    label: rt.label,
+                    distanceM: Math.round(dist * 10) / 10,
+                    screenX: Math.round(sx),
+                    screenY: Math.round(sy),
+                  });
+                }
+              }
+            }
+          }
+        }
+        if (targets.length > 0 || prevAiTargetsCountRef.current > 0) {
+          prevAiTargetsCountRef.current = targets.length;
+          setAiTargets(targets);
+        }
+      }
 
       // Evaluate active scenario objectives
 
@@ -1184,6 +1315,21 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
       if (telemetryThrottleTimer >= 0.05) {
         telemetryThrottleTimer = 0;
         setTelemetry({ ...curTelemetry });
+        if (inferenceEngineRef.current) {
+          const det = inferenceEngineRef.current.getLatestResult();
+          setVisionDetection({ ...det });
+          const assistStat = landingAssistControllerRef.current.getStatus(curTelemetry, det);
+          setLandingAssistStatus(assistStat);
+          if (typeof window !== "undefined") {
+            (window as any).__DRONE_PILOT_VISION_STATE__ = {
+              detection: det,
+              assistStatus: assistStat,
+              isAssistEnabled: isLandingAssistEnabledRef.current,
+              telemetry: curTelemetry,
+              isModelReady: inferenceEngineRef.current.isReady(),
+            };
+          }
+        }
         setClockSnapshot(simClockRef.current.getSnapshot());
         if (simulationAdapterRef.current) {
           setAdapterStatus(simulationAdapterRef.current.getStatus());
@@ -1258,6 +1404,8 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
 
       scene.remove(remoteDroneMgr.group);
       renderer.dispose();
+      visionEngine.dispose();
+      inferenceEngineRef.current = null;
       
       if (audioManagerRef.current) {
         audioManagerRef.current.dispose();
@@ -1326,6 +1474,17 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
               </div>
             </div>
           </div>
+        )}
+
+        {/* Phase E: Vision Precision Landing Diagnostic HUD Overlay */}
+        {!isLoading && (
+          <VisionLandingOverlay
+            detection={visionDetection}
+            assistStatus={landingAssistStatus}
+            isAssistEnabled={isLandingAssistEnabled}
+            onToggleAssist={handleToggleLandingAssist}
+            offscreenCanvas={inferenceEngineRef.current?.getOffscreenCanvas() || null}
+          />
         )}
 
         {/* Avionics Telemetry HUD */}
@@ -1483,6 +1642,25 @@ export function FlightSimulator({ selectedDrone, initialDigitalTwin, onExit }: F
         onDismiss={() => setCurrentInsight(null)}
         onClearHistory={() => setInsightHistory([])}
       />}
+
+      {/* AI Vision Peer Drone Targeting Box Overlay (Forward Cone up to 30m) */}
+      {aiTargets.map((tgt) => (
+        <div
+          key={tgt.id}
+          className="fixed pointer-events-none z-30 transform -translate-x-1/2 -translate-y-1/2 font-mono select-none"
+          style={{ left: `${tgt.screenX}px`, top: `${tgt.screenY}px` }}
+        >
+          <div className="relative w-16 h-16 sm:w-20 sm:h-20 border-2 border-emerald-400 rounded-lg shadow-[0_0_15px_rgba(52,211,153,0.5)] flex items-center justify-center animate-pulse">
+            <div className="w-1.5 h-1.5 bg-emerald-400 rounded-full" />
+            <span className="absolute -top-5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 bg-black/85 border border-emerald-400/80 rounded text-[9px] font-bold text-emerald-300 uppercase whitespace-nowrap shadow-md">
+              {tgt.label}
+            </span>
+            <span className="absolute -bottom-5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 bg-black/85 border border-emerald-400/80 rounded text-[9px] font-bold text-emerald-300 uppercase whitespace-nowrap shadow-md">
+              {tgt.distanceM}m
+            </span>
+          </div>
+        </div>
+      ))}
 
       {/* Fault Injection Benchmark Panel */}
       <FaultInjectionPanel

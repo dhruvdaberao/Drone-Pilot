@@ -13,6 +13,7 @@ import {
   reloadCurrentUser as apiReloadCurrentUser,
   updatePilotProfile as apiUpdatePilotProfile,
   updatePilotEmail as apiUpdatePilotEmail,
+  getAuthIdToken,
   type PilotUser,
 } from "@/lib/firebase/auth";
 import { mapFirebaseAuthError } from "@/lib/firebase/errors";
@@ -23,6 +24,8 @@ interface AuthContextType {
   error: string | null;
   isEmailVerified: boolean;
   isFirebaseLive: boolean;
+  isAdmin: boolean;
+  getIdToken: (forceRefresh?: boolean) => Promise<string | null>;
   login: (email: string, password: string) => Promise<void>;
   signup: (email: string, password: string, displayName?: string) => Promise<void>;
   loginWithGoogle: () => Promise<void>;
@@ -44,6 +47,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [rawFirebaseUser, setRawFirebaseUser] = useState<User | null>(null);
+  const [isAdmin, setIsAdmin] = useState<boolean>(false);
 
   const isLive = isFirebaseConfigured();
 
@@ -207,6 +211,47 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const isEmailVerified = Boolean(user?.emailVerified);
 
+  useEffect(() => {
+    if (!user || !user.email) {
+      setIsAdmin(false);
+      return;
+    }
+    const cleanEmail = user.email.toLowerCase().trim();
+    if (
+      cleanEmail === "navyab431@gmail.com" ||
+      cleanEmail === "dhruvdaberao@gmail.com" ||
+      cleanEmail === "admin@dronepilot.io"
+    ) {
+      setIsAdmin(true);
+      return;
+    }
+
+    let isMounted = true;
+    getAuthIdToken().then((token) => {
+      if (!token || !isMounted) return;
+      fetch("/api/admin/check", {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+        .then((res) => res.json())
+        .then((data) => {
+          if (isMounted) {
+            setIsAdmin(Boolean(data?.isAdmin));
+          }
+        })
+        .catch(() => {
+          if (isMounted) setIsAdmin(false);
+        });
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [user]);
+
+  const getIdToken = useCallback(async (forceRefresh?: boolean) => {
+    return getAuthIdToken(forceRefresh);
+  }, []);
+
   return (
     <AuthContext.Provider
       value={{
@@ -215,6 +260,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         error,
         isEmailVerified,
         isFirebaseLive: isLive,
+        isAdmin,
+        getIdToken,
         login,
         signup,
         loginWithGoogle,
